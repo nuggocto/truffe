@@ -306,6 +306,7 @@ pub const max_peak_entries = 8192;
 pub const exact_retained_peaks = (max_candidates - 1) * (2 * suppression_radius - 1) + 1;
 const dynamic_range_fallback_ratio: f64 = 1e-4;
 const threshold_guard: f64 = 1e-9;
+const tie_guard: f64 = 2 * threshold_guard;
 const Block = nr.fft.SplitBlock(fft_block_size);
 
 const PeakEntry = struct {
@@ -317,6 +318,58 @@ const PeakEntry = struct {
         return a.sample_index < b.sample_index;
     }
 };
+
+fn directPeakScore(templates: *const PssTemplates, samples: []const Complex, index: usize) f64 {
+    return if (scoreWindow(templates, samples[index..][0..size], index)) |peak| peak.score else 0;
+}
+
+fn selectPeaksExact(
+    entries: []PeakEntry,
+    samples: []const Complex,
+    templates: *const PssTemplates,
+    out: *[max_candidates]Peak,
+) []const Peak {
+    std.mem.sortUnstable(PeakEntry, entries, {}, PeakEntry.better);
+    var selected: usize = 0;
+    var exact_end: usize = 0;
+    var i: usize = 0;
+    while (i < entries.len and selected < max_candidates) : (i += 1) {
+        if (suppressedBy(out[0..selected], entries[i].sample_index)) continue;
+
+        // If another remaining offset is within FFT roundoff, resolve the tie band directly first.
+        const floor = entries[i].score - tie_guard;
+        var band_end = i + 1;
+        while (band_end < entries.len and (band_end < exact_end or entries[band_end].score >= floor)) : (band_end += 1) {}
+        if (band_end > i + 1 and band_end > exact_end) {
+            const first_raw = @max(i, exact_end);
+            for (entries[first_raw..band_end]) |*entry| {
+                entry.score = if (suppressedBy(out[0..selected], entry.sample_index))
+                    -1
+                else
+                    directPeakScore(templates, samples, entry.sample_index);
+            }
+            exact_end = band_end;
+            std.mem.sortUnstable(PeakEntry, entries[i..exact_end], {}, PeakEntry.better);
+        }
+
+        if (suppressedBy(out[0..selected], entries[i].sample_index)) continue;
+        const index = entries[i].sample_index;
+        const peak = scoreWindow(templates, samples[index..][0..size], index) orelse continue;
+        if (peak.score < min_score) continue;
+        out[selected] = peak;
+        selected += 1;
+    }
+    std.mem.sortUnstable(Peak, out[0..selected], {}, Peak.better);
+    return out[0..selected];
+}
+
+fn suppressedBy(chosen: []const Peak, sample_index: usize) bool {
+    for (chosen) |peak| {
+        const distance = @max(sample_index, peak.sample_index) - @min(sample_index, peak.sample_index);
+        if (distance < suppression_radius) return true;
+    }
+    return false;
+}
 
 /// Reusable across searches. No initialization or clearing required by the caller.
 pub const Workspace = struct {
@@ -363,11 +416,29 @@ pub const Workspace = struct {
         }
     }
 
-    fn retain(self: *Workspace, count: *usize, entry: PeakEntry) void {
+    const Rescore = struct {
+        samples: []const Complex,
+        templates: *const PssTemplates,
+    };
+
+    fn retain(self: *Workspace, count: *usize, entry: PeakEntry, rescore: ?Rescore) void {
         self.peaks[count.*] = entry;
         count.* += 1;
         if (count.* == max_peak_entries) {
             std.mem.sortUnstable(PeakEntry, &self.peaks, {}, PeakEntry.better);
+            if (rescore) |ctx| {
+                const cutoff = self.peaks[exact_retained_peaks - 1].score;
+                if (self.peaks[exact_retained_peaks].score >= cutoff - tie_guard) {
+                    // Resolve near-tied entries straddling the retention boundary with exact scores.
+                    var start: usize = exact_retained_peaks - 1;
+                    while (start > 0 and self.peaks[start - 1].score <= cutoff + tie_guard) : (start -= 1) {}
+                    var end: usize = exact_retained_peaks + 1;
+                    while (end < max_peak_entries and self.peaks[end].score >= cutoff - tie_guard) : (end += 1) {}
+                    for (self.peaks[start..end]) |*item|
+                        item.score = directPeakScore(ctx.templates, ctx.samples, item.sample_index);
+                    std.mem.sortUnstable(PeakEntry, self.peaks[start..end], {}, PeakEntry.better);
+                }
+            }
             count.* = exact_retained_peaks;
         }
     }
@@ -426,8 +497,12 @@ pub fn FftCorrelatorWithLanes(comptime lanes: usize) type {
                 }
             }
             for (ws.block_max_score[0..valid], ws.win_energy[0..valid]) |*best, e| {
+                if (!std.math.isFinite(e) or e < min_window_energy) {
+                    best.* = 0;
+                    continue;
+                }
                 const normalized = best.* / e;
-                best.* = if (e < min_window_energy or !std.math.isFinite(normalized)) 0 else @min(1.0, normalized);
+                best.* = if (std.math.isFinite(normalized)) @min(1.0, normalized) else std.math.inf(f64);
             }
         }
 
@@ -463,11 +538,16 @@ pub fn FftCorrelatorWithLanes(comptime lanes: usize) type {
                     var direct = !finite;
                     if (finite) {
                         const e = ws.win_energy[i];
-                        // Different addition orders can straddle the energy gate too.
-                        const near_gate = @abs(e - min_window_energy) <= threshold_guard * min_window_energy;
-                        if (!std.math.isFinite(e) or (e < min_window_energy and !near_gate)) continue;
-                        direct = near_gate or e < dynamic_range_fallback_ratio * block_energy or
-                            @abs(ws.block_max_score[i] - min_score) <= threshold_guard;
+                        if (!std.math.isFinite(e)) {
+                            direct = true;
+                        } else {
+                            // Different addition orders can straddle the energy gate too.
+                            const near_gate = @abs(e - min_window_energy) <= threshold_guard * min_window_energy;
+                            if (e < min_window_energy and !near_gate) continue;
+                            direct = near_gate or e < dynamic_range_fallback_ratio * block_energy or
+                                !std.math.isFinite(ws.block_max_score[i]) or
+                                @abs(ws.block_max_score[i] - min_score) <= threshold_guard;
+                        }
                     }
 
                     const score = if (direct) blk: {
@@ -476,21 +556,18 @@ pub fn FftCorrelatorWithLanes(comptime lanes: usize) type {
                         break :blk peak.score;
                     } else ws.block_max_score[i];
                     result.max_score = @max(result.max_score, score);
-                    if (score >= min_score) ws.retain(&count, .{ .sample_index = index, .score = score });
+                    if (score >= min_score) ws.retain(&count, .{ .sample_index = index, .score = score }, .{
+                        .samples = samples,
+                        .templates = self.templates,
+                    });
                 }
                 if (observe) observer.lap(.correlate);
             }
 
-            const selected = selectPeaks(PeakEntry, ws.peaks[0..count]);
             var exact: [max_candidates]Peak = undefined;
-            for (selected, 0..) |entry, i| {
-                const index = entry.sample_index;
-                exact[i] = scoreWindow(self.templates, samples[index..][0..size], index).?;
-            }
-            // Repeated symbols can differ by a few FFT rounding bits across blocks.
-            std.mem.sortUnstable(Peak, exact[0..selected.len], {}, Peak.better);
+            const selected = selectPeaksExact(ws.peaks[0..count], samples, self.templates, &exact);
             if (observe) observer.lap(.select);
-            result.candidates = buildCandidates(samples, self.templates, exact[0..selected.len], out);
+            result.candidates = buildCandidates(samples, self.templates, selected, out);
             return result;
         }
     };
@@ -896,7 +973,7 @@ test "bounded selection preserves the eighth peak after seven full suppression n
         else
             0.2;
         peak.* = .{ .sample_index = i, .score = score, .cfo_idx = 0, .n_id_2 = 0, .competing_nid2 = 1, .competing_nid2_score = 0 };
-        ws.retain(&count, .{ .score = score, .sample_index = i });
+        ws.retain(&count, .{ .score = score, .sample_index = i }, null);
     }
     const expected = selectPeaks(Peak, full);
     const actual = selectPeaks(PeakEntry, ws.peaks[0..count]);
@@ -934,4 +1011,36 @@ test "direct fallback resolves both sides of the energy and score gates" {
         for (&window, templates.symbols[1]) |*x, r| x.* = r.add(x.scale(amplitude));
         try std.testing.expectEqual(1, try receiver.expectParity(&window));
     }
+}
+
+test "tied competing starts resolve by earlier index and extreme finite scales fall back cleanly" {
+    const receiver = try TestReceiver.create();
+    defer std.testing.allocator.destroy(receiver);
+
+    // Repeating 508 samples creates an exact score tie at 36 and 544 where only 36 has full SSS lookahead.
+    var tied: [1644]Complex = undefined;
+    var burst = test_burst;
+    burst.n_id_2 = 2;
+    burst.gain = .{ .re = 1 };
+    try nr.generator.generate(.{ .pss_sss = burst }, &tied);
+    for (0..1020) |k| tied[36 + k] = tied[36 + (k % 508)];
+    var encoded: [tied.len * nr.iq.pair_bytes]u8 = undefined;
+    try nr.iq.encode(&tied, &encoded);
+    try nr.iq.decode(&encoded, &tied);
+    _ = try receiver.expectParity(&tied);
+    var out: [max_candidates]Candidate = undefined;
+    const candidates = detect(&tied, &receiver.correlator, &receiver.ws, &out);
+    try std.testing.expectEqual(1, candidates.len);
+    try std.testing.expectEqual(36, candidates[0].sample_index);
+    try std.testing.expectEqual(.candidate_pci, candidates[0].status);
+    try std.testing.expectEqual(128, candidates[0].pci.?);
+
+    // Extreme finite f64 inputs that overflow magSq * inv_energy must still recover the direct peak.
+    var huge: Symbol = undefined;
+    for (&huge, receiver.templates.symbols[0]) |*x, r| x.* = r.scale(2.692098214342373e154);
+    const fallbacks = try receiver.expectParity(&huge);
+    try std.testing.expectEqual(1, fallbacks);
+    const huge_hits = detect(&huge, &receiver.correlator, &receiver.ws, &out);
+    try std.testing.expectEqual(1, huge_hits.len);
+    try std.testing.expectApproxEqAbs(1, huge_hits[0].score, 1e-12);
 }

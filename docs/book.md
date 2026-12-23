@@ -556,18 +556,18 @@ guarantee.
 
 | Mode | Input | Search | Wall ms | CPU ms | IQR ms | Min ms | Max ms | MS/s | Offline | vs direct |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| safe | SSB | Direct | 705.637095 | 702.518754 | 2.110677 | 703.641169 | 707.976463 | 0.2177 | 0.0283× | 1.00× |
-| safe | SSB | Scalar FFT | 19.653638 | 19.566455 | 0.224281 | 19.418924 | 20.145873 | 7.8153 | 1.0176× | 35.90× |
-| safe | SSB | SIMD FFT | 9.524382 | 9.490404 | 0.220574 | 9.162084 | 9.731935 | 16.1270 | 2.0999× | 74.09× |
-| safe | Noise | Direct | 703.815215 | 700.568187 | 5.731779 | 697.940455 | 711.204368 | 0.2182 | 0.0284× | 1.00× |
-| safe | Noise | Scalar FFT | 19.781280 | 19.695345 | 0.169003 | 19.428233 | 20.089540 | 7.7649 | 1.0111× | 35.58× |
-| safe | Noise | SIMD FFT | 9.227391 | 9.194001 | 0.161047 | 9.037075 | 9.530184 | 16.6461 | 2.1675× | 76.27× |
-| fast | SSB | Direct | 708.171821 | 705.729367 | 2.992641 | 707.179963 | 712.775554 | 0.2169 | 0.0282× | 1.00× |
-| fast | SSB | Scalar FFT | 19.672977 | 19.600073 | 0.203557 | 19.337042 | 20.106555 | 7.8077 | 1.0166× | 36.00× |
-| fast | SSB | SIMD FFT | 9.363289 | 9.330104 | 0.265735 | 9.106729 | 9.716104 | 16.4045 | 2.1360× | 75.63× |
-| fast | Noise | Direct | 709.902073 | 707.445893 | 4.645578 | 704.624115 | 710.985405 | 0.2164 | 0.0282× | 1.00× |
-| fast | Noise | Scalar FFT | 19.972991 | 19.904213 | 0.320159 | 19.564285 | 20.544915 | 7.6904 | 1.0014× | 35.54× |
-| fast | Noise | SIMD FFT | 9.208993 | 9.181412 | 0.327574 | 8.982487 | 9.577200 | 16.6793 | 2.1718× | 77.09× |
+| safe | SSB | Direct | 692.007123 | 685.975944 | 9.072213 | 681.642864 | 698.933741 | 0.2220 | 0.0289× | 1.00× |
+| safe | SSB | Scalar FFT | 18.555038 | 18.383037 | 0.463505 | 18.055742 | 19.273311 | 8.2781 | 1.0779× | 37.29× |
+| safe | SSB | SIMD FFT | 8.365536 | 8.271705 | 0.246348 | 8.200611 | 8.754295 | 18.3610 | 2.3908× | 82.72× |
+| safe | Noise | Direct | 673.351480 | 669.775012 | 0.082949 | 673.312855 | 673.445713 | 0.2281 | 0.0297× | 1.00× |
+| safe | Noise | Scalar FFT | 17.976751 | 17.868970 | 0.127197 | 17.840829 | 18.292585 | 8.5444 | 1.1125× | 37.46× |
+| safe | Noise | SIMD FFT | 8.203356 | 8.148689 | 0.029075 | 8.145477 | 8.477865 | 18.7240 | 2.4380× | 82.08× |
+| fast | SSB | Direct | 685.002873 | 683.310209 | 2.714154 | 683.306841 | 696.783917 | 0.2242 | 0.0292× | 1.00× |
+| fast | SSB | Scalar FFT | 18.322991 | 18.267319 | 0.027175 | 18.242473 | 18.773723 | 8.3829 | 1.0915× | 37.38× |
+| fast | SSB | SIMD FFT | 8.364675 | 8.346137 | 0.024343 | 8.334089 | 8.530037 | 18.3629 | 2.3910× | 81.89× |
+| fast | Noise | Direct | 683.894484 | 682.359162 | 0.154835 | 683.567506 | 685.010223 | 0.2246 | 0.0292× | 1.00× |
+| fast | Noise | Scalar FFT | 18.232969 | 18.185402 | 0.114057 | 18.191093 | 18.582035 | 8.4243 | 1.0969× | 37.51× |
+| fast | Noise | SIMD FFT | 8.294897 | 8.270855 | 0.024989 | 8.275361 | 8.380922 | 18.5174 | 2.4111× | 82.45× |
 
 Each stage cell gives wall / CPU milliseconds per capture unless marked
 per peak. The search processes 100 blocks. Stage timings come from a
@@ -578,19 +578,19 @@ are per peak, measured in batches of 1,000. Noise produced no candidates.
 
 | Operation | safe SSB | safe noise | fast SSB | fast noise |
 | --- | ---: | ---: | ---: | ---: |
-| Cached read + decode | 0.249342 / 0.249711 | 0.174423 / 0.173441 | 0.283431 / 0.283483 | 0.120606 / 0.120623 |
-| Unpack + block energy | 0.215949 / 0.215198 | 0.213812 / 0.213075 | 0.214916 / 0.212700 | 0.223796 / 0.220700 |
-| Window energy | 0.201909 / 0.200561 | 0.201344 / 0.199738 | 0.189382 / 0.188908 | 0.194164 / 0.192994 |
-| Forward FFTs | 0.267901 / 0.266984 | 0.266685 / 0.265484 | 0.264333 / 0.264254 | 0.273484 / 0.272417 |
-| Products, inverse FFTs and max scan for all 21 hypotheses | 8.887481 / 8.851931 | 8.819738 / 8.782893 | 8.695512 / 8.675245 | 8.894632 / 8.866817 |
-| Suppression and direct rescore | 0.005865 / 0.005862 | 0.000264 / 0.000268 | 0.005684 / 0.005673 | 0.000235 / 0.000231 |
-| Two-pass fine CFO per peak | 0.002864 / 0.002851 | - | 0.002873 / 0.002861 | - |
-| SSS extraction and 336 scores per peak | 0.043480 / 0.043300 | - | 0.043390 / 0.043226 | - |
+| Cached read + decode | 0.225262 / 0.225738 | 0.103363 / 0.102204 | 0.215869 / 0.215094 | 0.101691 / 0.101714 |
+| Unpack + block energy | 0.183945 / 0.183029 | 0.183039 / 0.182320 | 0.168596 / 0.167754 | 0.167009 / 0.166257 |
+| Window energy | 0.190122 / 0.189724 | 0.189953 / 0.189503 | 0.183671 / 0.183285 | 0.183629 / 0.183157 |
+| Forward FFTs | 0.251070 / 0.251269 | 0.250279 / 0.250258 | 0.257034 / 0.257009 | 0.256466 / 0.256591 |
+| Products, inverse FFTs and max scan for all 21 hypotheses | 7.662975 / 7.611586 | 7.643936 / 7.606031 | 7.778295 / 7.762635 | 7.767011 / 7.751013 |
+| Suppression and direct rescore | 0.004788 / 0.004796 | 0.000274 / 0.000263 | 0.004754 / 0.004757 | 0.000234 / 0.000227 |
+| Two-pass fine CFO per peak | 0.002719 / 0.002713 | - | 0.002756 / 0.002752 | - |
+| SSS extraction and 336 scores per peak | 0.041628 / 0.041384 | - | 0.042227 / 0.042139 | - |
 
-One cold template and spectrum initialization took 0.313166 / 0.295685 ms
-in `safe` and 0.590141 / 0.589150 ms in `fast`. Pre-rotation leaves 0 ms
+One cold template and spectrum initialization took 0.321290 / 0.319145 ms
+in `safe` and 0.643370 / 0.642648 ms in `fast`. Pre-rotation leaves 0 ms
 of coarse CFO mixing during search. Linux peak RSS for the whole profiler
-was 13,800 KiB in `safe` and 7,984 KiB in `fast`. The process also keeps
+was 12,488 KiB in `safe` and 8,328 KiB in `fast`. The process also keeps
 the direct scratch array, both FFT banks and the encoded capture.
 
 ## Independent fixtures

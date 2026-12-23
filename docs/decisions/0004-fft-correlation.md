@@ -31,14 +31,14 @@ window. A non-finite block energy sends all its windows through the direct
 path so a bad sample cannot contaminate the rest of the block.
 
 FFT roundoff depends on the whole block. Recheck windows below 1e-4 of
-block energy, within 1e-9 of the score threshold or within 1e-9 relative
-to the energy gate. Rescore the selected starts directly to recover the
-winning frequency, identity and competing evidence, then order them by
-their direct scores. Tests allow 1e-12 absolute error in complex
-correlations and normalized scores, and 1e-13 relative error in energy.
-The bound on peak storage is exact for the scores supplied to selection.
-Floating-point roundoff can still affect which nearly tied starts survive
-suppression or the eight-candidate cutoff.
+block energy, within 1e-9 of the score threshold, within 1e-9 relative
+to the energy gate, or with non-finite intermediate energy or scores.
+Before suppressing a peak, rescore any remaining offsets within 2e-9 of
+its score so FFT rounding cannot flip exact ties into the wrong winner.
+Rescore the selected starts directly to recover the winning frequency,
+identity and competing evidence, then order them by their direct scores.
+Tests allow 1e-12 absolute error in complex correlations and normalized
+scores, and 1e-13 relative error in energy.
 
 ## Bounded global selection
 

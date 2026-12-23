@@ -8,12 +8,13 @@ pub const chunk_samples = 64 * 1024 / pair_bytes;
 
 /// Read a range of complex samples from a file whose size the caller validated.
 pub fn readSamples(file: std.Io.File, io: std.Io, start: usize, samples: []Complex) !void {
+    if (start > max_samples or samples.len > max_samples - start) return error.CaptureTooLarge;
     var buffer: [chunk_samples * pair_bytes]u8 = undefined;
     var offset: usize = 0;
     while (offset < samples.len) {
         const pairs: usize = @min(chunk_samples, samples.len - offset);
         const bytes = buffer[0 .. pairs * pair_bytes];
-        if (try file.readPositionalAll(io, bytes, (start + offset) * pair_bytes) != bytes.len)
+        if (try file.readPositionalAll(io, bytes, @as(u64, start + offset) * pair_bytes) != bytes.len)
             return error.TruncatedSamplePair;
         try decode(bytes, samples[offset..][0..pairs]);
         offset += pairs;
@@ -68,4 +69,6 @@ test "cf32 little endian has I first and Q second" {
     try std.testing.expectError(error.TruncatedSamplePair, decode(bytes[0..7], &samples));
     try std.testing.expectEqual(max_samples, try sampleCount(nr.max_iq_bytes));
     try std.testing.expectError(error.CaptureTooLarge, sampleCount(nr.max_iq_bytes + 8));
+    try std.testing.expectError(error.CaptureTooLarge, readSamples(undefined, undefined, max_samples, &samples));
+    try std.testing.expectError(error.CaptureTooLarge, readSamples(undefined, undefined, std.math.maxInt(usize), &samples));
 }
