@@ -69,7 +69,9 @@ const Options = struct {
         while (i < args.len) : (i += 2) {
             const key = args[i];
             const value = args[i + 1];
-            if (eql(u8, key, "--format")) {
+            if (command == .help or command == .version) {
+                return error.UnknownOption;
+            } else if (eql(u8, key, "--format")) {
                 options.format = std.meta.stringToEnum(manifest.Format, value) orelse return error.InvalidFormat;
             } else if (command != .generate) {
                 return error.UnknownOption;
@@ -111,8 +113,15 @@ const Options = struct {
     }
 };
 
+const max_json_bytes: usize = 64 * 1024;
+
 fn readJson(comptime T: type, arena: Allocator, io: Io, path: []const u8) !T {
-    const bytes = try Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(64 * 1024));
+    const stat = try Io.Dir.cwd().statFile(io, path, .{});
+    if (stat.kind != .file) return error.NotRegularFile;
+    if (stat.size > max_json_bytes) return error.StreamTooLong;
+
+    // Limit is exclusive in Zig's reader, so allow one extra byte to make 64 KiB inclusive.
+    const bytes = try Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(max_json_bytes + 1));
     return std.json.parseFromSliceLeaky(T, arena, bytes, .{});
 }
 
@@ -121,8 +130,14 @@ fn loadSamples(arena: Allocator, io: Io, path: []const u8) ![]const truffe.Compl
     try capture.validate();
     const dir = try Io.Dir.cwd().openDir(io, Io.Dir.path.dirname(path) orelse ".", .{});
     defer dir.close(io);
+
+    // Reject FIFOs, symlinks and non-regular files before openFile can block.
+    const stat = try dir.statFile(io, capture.iq_file, .{ .follow_symlinks = false });
+    if (stat.kind != .file) return error.NotRegularFile;
+
     const file = try dir.openFile(io, capture.iq_file, .{ .follow_symlinks = false });
     defer file.close(io);
+    if ((try file.stat(io)).kind != .file) return error.NotRegularFile;
 
     const count = try truffe.iq.sampleCount(try file.length(io));
     if (count != capture.sample_count) return error.SampleCountMismatch;
@@ -207,10 +222,12 @@ pub fn main(init: std.process.Init) !u8 {
     const rest = args[@min(2, args.len)..];
     const command = Command.parse(if (args.len > 1) args[1] else "--help") orelse
         return usageError(&stderr.interface, "unknown command");
-    if (rest.len == 1 and (eql(u8, rest[0], "--help") or eql(u8, rest[0], "-h"))) {
-        try stdout.interface.writeAll(usage_text);
-        try stdout.interface.flush();
-        return 0;
+    for (rest) |arg| {
+        if (eql(u8, arg, "--help") or eql(u8, arg, "-h")) {
+            try stdout.interface.writeAll(usage_text);
+            try stdout.interface.flush();
+            return 0;
+        }
     }
     const path_count: usize = switch (command) {
         .generate, .inspect, .detect => 1,
@@ -219,7 +236,7 @@ pub fn main(init: std.process.Init) !u8 {
     };
     if (rest.len < path_count) return usageError(&stderr.interface, "missing path");
     for (rest[0..path_count]) |path| {
-        if (std.mem.startsWith(u8, path, "--")) return usageError(&stderr.interface, "expected path before options");
+        if (std.mem.startsWith(u8, path, "-")) return usageError(&stderr.interface, "expected path before options");
     }
     const options = Options.parse(rest[path_count..], command) catch |err|
         return usageError(&stderr.interface, @errorName(err));

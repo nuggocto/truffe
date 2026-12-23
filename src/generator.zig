@@ -21,8 +21,13 @@ pub fn generate(waveform: Waveform, samples: []Complex) !void {
             samples[index].re = 1;
         },
         .tone => |bin| {
-            const step = 2 * std.math.pi * @as(f64, @floatFromInt(bin)) / profile.fft_size;
-            for (samples, 0..) |*x, i| x.* = Complex.expI(step * @as(f64, @floatFromInt(i % profile.fft_size)));
+            // Wrap in integer arithmetic so extreme signed bins do not lose low bits in f64.
+            const wrapped = nr.dft.signedBinToIndex(bin, profile.fft_size);
+            const step = 2 * std.math.pi / @as(f64, @floatFromInt(profile.fft_size));
+            for (samples, 0..) |*x, i| {
+                const phase_bin = (wrapped * (i % profile.fft_size)) % profile.fft_size;
+                x.* = Complex.expI(step * @as(f64, @floatFromInt(phase_bin)));
+            }
         },
         .pss => |burst| {
             const start = burst.pss_useful_start;
@@ -47,5 +52,24 @@ test "burst needs room for both the cyclic prefix and the useful symbol" {
             .n_id_2 = 1,
             .gain = .{ .re = 1 },
         } }, &samples));
+    }
+}
+
+test "large signed tone bins alias accurately modulo the FFT size" {
+    var large: [8]Complex = undefined;
+    var reference: [8]Complex = undefined;
+
+    try generate(.{ .tone = std.math.maxInt(isize) }, &large);
+    try generate(.{ .tone = -1 }, &reference);
+    for (large, reference) |got, want| {
+        try std.testing.expectApproxEqAbs(want.re, got.re, 1e-12);
+        try std.testing.expectApproxEqAbs(want.im, got.im, 1e-12);
+    }
+
+    try generate(.{ .tone = std.math.minInt(isize) }, &large);
+    try generate(.{ .tone = 0 }, &reference);
+    for (large, reference) |got, want| {
+        try std.testing.expectApproxEqAbs(want.re, got.re, 1e-12);
+        try std.testing.expectApproxEqAbs(want.im, got.im, 1e-12);
     }
 }

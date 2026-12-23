@@ -3,6 +3,7 @@
 import csv
 import json
 import math
+import os
 import struct
 import subprocess
 import sys
@@ -137,6 +138,27 @@ class TruffeCli(unittest.TestCase):
             file.truncate(16 * 1024 * 1024 + 8)
         self.assertIn("CaptureTooLarge", self.cli("detect", capture, code=1))
 
+        iq.unlink()
+        os.mkfifo(iq)
+        for command in ["inspect", "detect"]:
+            result = subprocess.run(
+                [BINARY, command, str(capture)],
+                cwd=self.work,
+                text=True,
+                capture_output=True,
+                timeout=5,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("NotRegularFile", result.stderr)
+
+        iq.unlink()
+        iq.write_bytes(data)
+        base = json.dumps(metadata)
+        capture.write_text(base + " " * (65536 - len(base)))
+        self.assertEqual(self.report("inspect", capture)["sample_count"], metadata["sample_count"])
+        capture.write_text(base + " " * (65537 - len(base)))
+        self.assertIn("StreamTooLong", self.cli("inspect", capture, code=1))
+
     def test_compare_counts_misses_false_alarms_and_ambiguity(self):
         directory = FIXTURES / "nid2_2_idx719"
         truth = directory / "truth.json"
@@ -153,7 +175,11 @@ class TruffeCli(unittest.TestCase):
     def test_csv_and_usage(self):
         self.assertIn("generate", self.cli("--help"))
         self.assertIn("generate", self.cli("generate", "--help"))
+        self.assertIn("generate", self.cli("generate", "-h", "--format", "csv"))
         self.assertFalse((self.work / "--help").exists())
+        self.assertFalse((self.work / "-h").exists())
+        self.cli("generate", "-x", code=2)
+        self.assertFalse((self.work / "-x").exists())
         self.assertIn("truffe", self.cli("--version"))
         self.cli("unknown", code=2)
         self.cli("generate", "bad", "--n-id-2", 3, code=1)

@@ -117,8 +117,9 @@ Code 1 indicates an input, generation or I/O error. Diagnostics go to stderr.
 Each JSON input is a separate object with required fields. All reports and
 manifests use `schema_version = 1`. The CLI limits JSON inputs to 64 KiB.
 The loader resolves the I/Q filename relative to the capture manifest, so
-the working directory can be anywhere. It accepts a single filename and
-rejects path separators, dot directories and symbolic links.
+the working directory can be anywhere. It accepts a single regular filename and
+rejects path separators, dot directories, symbolic links and non-regular files
+such as named pipes.
 
 ```json
 {
@@ -228,17 +229,33 @@ exercises the built CLI. The CLI tests check independent timings and scores,
 compare the generated samples including the prefix, and exercise negative
 captures and malformed files.
 
-### Published over-the-air recording
+### Published real-capture candidates
 
-The [SigMF metadata](https://github.com/daniestevez/jupyter_notebooks/blob/master/5G/catkira/1876954_7680KSPS_srsRAN_Project_gnb_short.sigmf-meta)
-and [recorded samples](https://raw.githubusercontent.com/daniestevez/jupyter_notebooks/master/5G/catkira/1876954_7680KSPS_srsRAN_Project_gnb_short.sigmf-data)
-in `daniestevez/jupyter_notebooks` are accessible. The pair is under
-`5G/catkira/1876954_7680KSPS_srsRAN_Project_gnb_short.sigmf-{data,meta}`.
-This FR1 recording uses 15 kHz SCS, a center frequency of 1876.954 MHz
-and 7.68 MS/s. Its `ci32_le` components need external conversion to
-`cf32_le`. Frequency placement and gain also need checking before using it
-with this profile. The CLI tests use the synthetic captures above. They
-make no claim about detection on this recording.
+Two public 15 kHz SCS FR1 SigMF recordings are accessible for future real-signal
+testing:
+
+- **`catkira/py3gpp` Band n28 recording:**
+  [30720KSPS_dl_signal.sigmf-meta](https://github.com/catkira/py3gpp/blob/master/examples/30720KSPS_dl_signal.sigmf-meta)
+  and
+  [30720KSPS_dl_signal.sigmf-data](https://raw.githubusercontent.com/catkira/py3gpp/master/examples/30720KSPS_dl_signal.sigmf-data)
+  (22.1 MB, BladeRF2 + SDRangel, `ci32_le`, 763.0 MHz commercial Band n28
+  downlink, 30.72 MS/s). Its companion decimation notebook reports SNR around
+  -4.6 dB and decodes PCI 209 after decimation by 4 to 7.68 MS/s. The SigMF
+  metadata does not explicitly document the receive antenna setup.
+- **`daniestevez/jupyter_notebooks` 7.68 MS/s recording:**
+  [1876954_7680KSPS_srsRAN_Project_gnb_short.sigmf-meta](https://github.com/daniestevez/jupyter_notebooks/blob/master/5G/catkira/1876954_7680KSPS_srsRAN_Project_gnb_short.sigmf-meta)
+  and
+  [1876954_7680KSPS_srsRAN_Project_gnb_short.sigmf-data](https://raw.githubusercontent.com/daniestevez/jupyter_notebooks/master/5G/catkira/1876954_7680KSPS_srsRAN_Project_gnb_short.sigmf-data)
+  (PlutoSDR + SDRangel, `ci32_le`, 1876.954 MHz, 7.68 MS/s). The accompanying
+  post notes that this lab gNB capture may have been cabled rather than
+  received over the air.
+
+Both recordings use `ci32_le` and require external format conversion (and 4:1
+resampling for the 30.72 MS/s capture) before running the detector. Confirming
+documented antenna provenance (or taking an authorized receive-only capture if
+neither recording's RF path can be verified) remains open until the real-capture
+stage. The CLI tests run only against the synthetic captures above and make no
+claim about detection on either recording.
 
 ## Module layout
 
