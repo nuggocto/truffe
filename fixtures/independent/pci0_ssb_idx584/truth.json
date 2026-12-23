@@ -1,10 +1,11 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "sample_count": 3072,
   "expected": {
     "sample_index": 584,
     "n_id_2": 0,
     "n_id_1": 0,
-    "pci": 0
+    "pci": 0,
+    "cfo_hz": 0
   }
 }

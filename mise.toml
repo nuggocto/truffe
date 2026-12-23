@@ -9,7 +9,7 @@ description = "Check Zig formatting without modifying files"
 run = "zig fmt --check ."
 
 [tasks.check]
-description = "Compile the CLI, fixture tool and tests"
+description = "Compile the CLI, tools and tests"
 run = "zig build check"
 
 [tasks.test]
@@ -43,3 +43,7 @@ run = "zig build fixtures"
 [tasks."fixtures:check"]
 description = "Verify independent fixtures without writing"
 run = "zig build fixtures:check"
+
+[tasks.eval]
+description = "Measure blind detection on seeded 5 ms captures"
+run = "zig build eval -Doptimize=safe"

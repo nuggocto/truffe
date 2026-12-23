@@ -6,6 +6,11 @@ const profile = nr.Profile.fr1_15khz_case_a;
 const length = nr.pss_len;
 pub const Symbol = [profile.fft_size]Complex;
 pub const Sequence = [length]i8;
+pub const coarse_cfo_grid = [_]f64{ -7500, -5000, -2500, 0, 2500, 5000, 7500 };
+
+pub fn correction(cfo_hz: f64, k: usize) Complex {
+    return Complex.expI(-2 * std.math.pi * cfo_hz * @as(f64, @floatFromInt(k)) / profile.sample_rate_hz);
+}
 
 fn mSequence(seed: [7]u1, tap: usize) Sequence {
     var bits: [length]u1 = undefined;
@@ -59,6 +64,7 @@ pub fn pssSymbol(n_id_2: u8, out: *Symbol) !void {
 pub const PssTemplates = struct {
     symbols: [nr.n_id_2_count]Symbol,
     conjugates: [nr.n_id_2_count]Symbol,
+    rotated_conjugates: [coarse_cfo_grid.len][nr.n_id_2_count]Symbol,
     energies: [nr.n_id_2_count]f64,
 
     pub fn init(self: *PssTemplates) void {
@@ -68,6 +74,9 @@ pub const PssTemplates = struct {
             for (symbol, conjugates) |x, *c| {
                 c.* = x.conj();
                 energy.* += x.magSq();
+            }
+            for (&self.rotated_conjugates, coarse_cfo_grid) |*bank, hz| {
+                for (&bank[id], conjugates, 0..) |*r, c, k| r.* = c.mul(correction(hz, k));
             }
         }
     }
@@ -114,7 +123,8 @@ test "SS reference is at DC and templates exclude the cyclic prefix" {
     try std.testing.expectEqual(0, syncBin(64));
     try std.testing.expectEqual(62, syncBin(126));
 
-    var templates: PssTemplates = undefined;
+    const templates = try std.testing.allocator.create(PssTemplates);
+    defer std.testing.allocator.destroy(templates);
     templates.init();
     for (templates.energies) |energy| try std.testing.expectApproxEqAbs(127.0 / 512.0, energy, 1e-13);
 }

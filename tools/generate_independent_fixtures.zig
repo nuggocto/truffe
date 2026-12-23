@@ -105,6 +105,7 @@ const Capture = struct {
     pci: ?u16 = null,
     full: bool = false,
     boost: bool = false,
+    cfo_hz: f64 = 0,
 };
 
 const captures = [_]Capture{
@@ -116,6 +117,8 @@ const captures = [_]Capture{
     .{ .name = "pci0_ssb_idx584", .start = 584, .count = 3072, .gain = .init(0, -0.75), .nid2 = 0, .pci = 0, .full = true, .boost = true },
     .{ .name = "pci502_ssb_idx400", .start = 400, .count = 3072, .gain = .init(0.6, -0.3), .nid2 = 1, .pci = 502, .full = true, .boost = true },
     .{ .name = "pci1007_ssb_idx1132", .start = 1132, .count = 4096, .gain = .init(-0.375, 0.625), .nid2 = 2, .pci = 1007, .full = true },
+    .{ .name = "pci127_ssb_cfo_pos3750_idx4096", .start = 4096, .count = 8192, .gain = .init(0.5, 0.25), .nid2 = 1, .pci = 127, .full = true, .cfo_hz = 3750 },
+    .{ .name = "pci502_ssb_cfo_neg7500_idx400", .start = 400, .count = 3072, .gain = .init(0.6, -0.3), .nid2 = 1, .pci = 502, .full = true, .boost = true, .cfo_hz = -7500 },
 };
 
 fn checkSsbGrid(grid: *const Grid, pci: u16) !void {
@@ -165,7 +168,8 @@ fn waveform(c: Capture, primary: Signs, bytes: []u8) !void {
     for (&grid, 0..) |*row, l| {
         if (!c.full and l != 0 and !(l == 2 and c.pci != null)) continue;
         const start = c.start + 548 * l;
-        for (0..512) |t| {
+        var symbol: [512]Complex = undefined;
+        for (&symbol, 0..) |*x, t| {
             var sum: Complex = .init(0, 0);
             for (row, 0..) |d, k| {
                 if (d.re == 0 and d.im == 0) continue;
@@ -173,14 +177,21 @@ fn waveform(c: Capture, primary: Signs, bytes: []u8) !void {
                 const phase = @mod(frequency * @as(isize, @intCast(t)), 512);
                 sum = sum.add(d.mul(roots[@intCast(phase)]));
             }
-            const value = sum.mul(c.gain);
-            const pair = bytes[(start + t) * 8 ..][0..8];
+            x.* = sum.mul(c.gain);
+        }
+        // The prefix repeats the unrotated tail but has its own absolute sample phase.
+        for (start - 36..start + 512) |i| {
+            var value = symbol[(i + 512 - start) % 512];
+            if (c.cfo_hz != 0) {
+                const phase = 2 * std.math.pi * c.cfo_hz * @as(f64, @floatFromInt(i)) / 7_680_000;
+                value = value.mul(.init(@cos(phase), @sin(phase)));
+            }
+            const pair = bytes[i * 8 ..][0..8];
             const re: f32 = @floatCast(value.re / 512);
             const im: f32 = @floatCast(value.im / 512);
             std.mem.writeInt(u32, pair[0..4], @bitCast(re), .little);
             std.mem.writeInt(u32, pair[4..8], @bitCast(im), .little);
         }
-        @memcpy(bytes[(start - 36) * 8 ..][0 .. 36 * 8], bytes[(start + 476) * 8 ..][0 .. 36 * 8]);
     }
 }
 
@@ -230,7 +241,7 @@ pub fn main(init: std.process.Init) !void {
     for (captures) |c| {
         const dir = try std.fmt.allocPrint(arena, "fixtures/independent/{s}/", .{c.name});
         try output.json(try std.mem.concat(arena, u8, &.{ dir, "capture.json" }), .{
-            .schema_version = 2,
+            .schema_version = 3,
             .profile = "fr1-15khz-7p68msps-case-a",
             .sample_format = "cf32_le",
             .sample_rate_hz = 7_680_000,
@@ -238,13 +249,14 @@ pub fn main(init: std.process.Init) !void {
             .iq_file = "samples.cf32",
         });
         try output.json(try std.mem.concat(arena, u8, &.{ dir, "truth.json" }), .{
-            .schema_version = 2,
+            .schema_version = 3,
             .sample_count = c.count,
             .expected = .{
                 .sample_index = c.start,
                 .n_id_2 = c.nid2,
                 .n_id_1 = if (c.pci) |pci| pci / 3 else null,
                 .pci = c.pci,
+                .cfo_hz = c.cfo_hz,
             },
         });
         const bytes = try arena.alloc(u8, c.count * 8);

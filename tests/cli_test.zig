@@ -87,6 +87,7 @@ test "all independent captures, generated waveforms including prefixes, and blin
         nid2: u8,
         pci: ?u16 = null,
         beta: []const u8 = "1",
+        cfo_hz: f64 = 0,
     };
     for ([_]Case{
         .{ .name = "nid2_0_idx36", .start = 36, .count = 548, .re = 0, .im = -0.75, .nid2 = 0 },
@@ -97,6 +98,8 @@ test "all independent captures, generated waveforms including prefixes, and blin
         .{ .name = "pci0_ssb_idx584", .kind = "ssb", .start = 584, .count = 3072, .re = 0, .im = -0.75, .nid2 = 0, .pci = 0, .beta = "sqrt2" },
         .{ .name = "pci502_ssb_idx400", .kind = "ssb", .start = 400, .count = 3072, .re = 0.6, .im = -0.3, .nid2 = 1, .pci = 502, .beta = "sqrt2" },
         .{ .name = "pci1007_ssb_idx1132", .kind = "ssb", .start = 1132, .count = 4096, .re = -0.375, .im = 0.625, .nid2 = 2, .pci = 1007 },
+        .{ .name = "pci127_ssb_cfo_pos3750_idx4096", .kind = "ssb", .start = 4096, .count = 8192, .re = 0.5, .im = 0.25, .nid2 = 1, .pci = 127, .cfo_hz = 3750 },
+        .{ .name = "pci502_ssb_cfo_neg7500_idx400", .kind = "ssb", .start = 400, .count = 3072, .re = 0.6, .im = -0.3, .nid2 = 1, .pci = 502, .beta = "sqrt2", .cfo_hz = -7500 },
     }) |case| {
         var cli: Cli = .{ .tmp = testing.tmpDir(.{}) };
         defer cli.deinit();
@@ -107,19 +110,23 @@ test "all independent captures, generated waveforms including prefixes, and blin
         try testing.expect(inspection.energy > 0);
 
         const report = try cli.report(manifest.DetectionReport, &.{ "detect", capture });
-        try testing.expectEqual(2, report.schema_version);
+        try testing.expectEqual(3, report.schema_version);
         try testing.expectEqual(1, report.candidates.len);
         const peak = report.candidates[0];
         try testing.expectEqual(case.nid2, peak.n_id_2);
         try testing.expectEqual(case.start, peak.sample_index);
-        try testing.expectApproxEqAbs(1, peak.score, 1e-12);
+        try testing.expect(@abs(peak.cfo_hz - case.cfo_hz) < 2);
+        try testing.expect(@abs(peak.coarse_cfo_hz - case.cfo_hz) <= 1250);
+        if (case.cfo_hz == peak.coarse_cfo_hz) {
+            try testing.expectApproxEqAbs(1, peak.score, 1e-12);
+        } else try testing.expect(peak.score > 0.97);
         try testing.expect(peak.competing_nid2 != case.nid2);
-        try testing.expectApproxEqAbs(1.0 / (127.0 * 127.0), peak.competing_nid2_score, 1e-9);
+        try testing.expect(peak.competing_nid2_score < 0.05);
         try testing.expectEqual(case.pci, peak.pci);
         if (case.pci) |pci| {
             try testing.expectEqual(.candidate_pci, peak.status);
             try testing.expectEqual(pci / 3, peak.n_id_1.?);
-            try testing.expectApproxEqAbs(1, peak.sss_score.?, 1e-12);
+            try testing.expectApproxEqAbs(1, peak.sss_score.?, 1e-8);
             try testing.expect(peak.competing_nid1_score.? <= 0.02);
         } else {
             if (case.count == 8192) {
@@ -127,20 +134,25 @@ test "all independent captures, generated waveforms including prefixes, and blin
             } else try testing.expectEqual(.incomplete_window, peak.status);
             try testing.expectEqual(null, peak.sss_score);
         }
-        try cli.compare(try cli.fixture(case.name, "truth.json"), report, .{ .matches = 1 });
+        const matched: nr.compare.CompareReport = .{
+            .matches = 1,
+            .timing_error_samples = 0,
+            .cfo_error_hz = peak.cfo_hz - case.cfo_hz,
+        };
+        try cli.compare(try cli.fixture(case.name, "truth.json"), report, matched);
 
         const args = [_][]const u8{
-            "generate",  "out",                                            "--kind",     case.kind,
-            "--samples", try cli.print("{d}", .{case.count}),              "--start",    try cli.print("{d}", .{case.start}),
-            "--n-id-2",  try cli.print("{d}", .{case.nid2}),               "--gain-re",  try cli.print("{d}", .{case.re}),
-            "--gain-im", try cli.print("{d}", .{case.im}),                 "--beta-pss", case.beta,
-            "--n-id-1",  try cli.print("{d}", .{(case.pci orelse 0) / 3}),
+            "generate",  "out",                                "--kind",     case.kind,
+            "--samples", try cli.print("{d}", .{case.count}),  "--start",    try cli.print("{d}", .{case.start}),
+            "--n-id-2",  try cli.print("{d}", .{case.nid2}),   "--gain-re",  try cli.print("{d}", .{case.re}),
+            "--gain-im", try cli.print("{d}", .{case.im}),     "--beta-pss", case.beta,
+            "--cfo-hz",  try cli.print("{d}", .{case.cfo_hz}), "--n-id-1",   try cli.print("{d}", .{(case.pci orelse 0) / 3}),
         };
         const generated = try cli.report(manifest.CaptureManifest, args[0..if (case.pci == null) args.len - 2 else args.len]);
         try generated.validate();
         try testing.expectEqual(case.count, generated.sample_count);
         try testing.expectEqualStrings("samples.cf32", generated.iq_file);
-        try cli.compare("out/truth.json", report, .{ .matches = 1 });
+        try cli.compare("out/truth.json", report, matched);
 
         const expected = try cli.read(try cli.fixture(case.name, "samples.cf32"));
         const actual = try cli.read("out/samples.cf32");
@@ -272,20 +284,29 @@ test "compare separates missed identities, false alarms and ambiguity" {
     try cli.compare(pci, pss_result, .{ .misses = 1 });
 
     var peak = pss_result.candidates[0];
-    const report: manifest.DetectionReport = .{ .schema_version = 2, .sample_count = 8192, .candidates = (&peak)[0..1] };
+    const report: manifest.DetectionReport = .{ .schema_version = 3, .sample_count = 8192, .candidates = (&peak)[0..1] };
     peak.sample_index += 1;
     try cli.compare(pss, report, .{ .misses = 1, .false_alarms = 1 });
 
-    // Order-independent comparison with a matching candidate and a separate non-overlapping false alarm.
     var pair = [_]nr.pss_detector.Candidate{ pci_result.candidates[0], pss_result.candidates[0] };
     pair[1].sample_index = 512;
-    try cli.compare(pci, .{ .schema_version = 2, .sample_count = 8192, .candidates = &pair }, .{ .matches = 1, .false_alarms = 1 });
+    const pair_report: manifest.DetectionReport = .{ .schema_version = 3, .sample_count = 8192, .candidates = &pair };
+    const matched: nr.compare.CompareReport = .{
+        .matches = 1,
+        .false_alarms = 1,
+        .timing_error_samples = 0,
+        .cfo_error_hz = pci_result.candidates[0].cfo_hz,
+    };
+    try cli.compare(pci, pair_report, matched);
     std.mem.swap(nr.pss_detector.Candidate, &pair[0], &pair[1]);
-    try cli.compare(pci, .{ .schema_version = 2, .sample_count = 8192, .candidates = &pair }, .{ .matches = 1, .false_alarms = 1 });
+    try cli.compare(pci, pair_report, matched);
 
-    // Truncated window at the exact PSS index with PCI truth is a miss with no false alarm.
     const short_report = try cli.report(manifest.DetectionReport, &.{ "detect", try cli.fixture("nid2_2_idx719", "capture.json") });
-    try cli.compare(try cli.fixture("nid2_2_idx719", "truth.json"), short_report, .{ .matches = 1 });
+    try cli.compare(try cli.fixture("nid2_2_idx719", "truth.json"), short_report, .{
+        .matches = 1,
+        .timing_error_samples = 0,
+        .cfo_error_hz = short_report.candidates[0].cfo_hz,
+    });
 
     peak = pss_result.candidates[0];
     peak.status = .ambiguous_pss;
@@ -295,7 +316,7 @@ test "compare separates missed identities, false alarms and ambiguity" {
     peak = pci_result.candidates[0];
     peak.n_id_1 = 43;
     peak.pci = 130;
-    try cli.compare(pci, report, .{ .misses = 1, .false_alarms = 1 });
+    try cli.compare(pci, report, .{ .misses = 1, .false_alarms = 1, .wrong_pci = 1 });
     peak.n_id_1 = null;
     peak.pci = null;
     peak.status = .ambiguous_sss;
@@ -311,8 +332,11 @@ test "compare rejects inconsistent or incomplete SSS evidence and truth" {
     const truth = try cli.fixture("pci127_ssb_idx4096", "truth.json");
     const original = try cli.report(manifest.DetectionReport, &.{ "detect", try cli.fixture("pci127_ssb_idx4096", "capture.json") });
     var peak = original.candidates[0];
-    const report: manifest.DetectionReport = .{ .schema_version = 2, .sample_count = 8192, .candidates = (&peak)[0..1] };
+    const report: manifest.DetectionReport = .{ .schema_version = 3, .sample_count = 8192, .candidates = (&peak)[0..1] };
     inline for (.{
+        .{ "coarse_cfo_hz", 1250 },
+        .{ "cfo_hz", 15001 },
+        .{ "score", 0.149 },
         .{ "pci", null },
         .{ "pci", 128 },
         .{ "n_id_1", 336 },
@@ -341,7 +365,7 @@ test "compare rejects inconsistent or incomplete SSS evidence and truth" {
 
     // Threshold, margin, lookahead geometry and non-overlap invariants must hold.
     peak = original.candidates[0];
-    peak.sss_score = 0.2;
+    peak.sss_score = 0.149;
     peak.competing_nid1_score = 0.01;
     try cli.json("report.json", report);
     try cli.fails(&.{ "compare", truth, "report.json" }, "InvalidCandidate");
@@ -369,15 +393,15 @@ test "compare rejects inconsistent or incomplete SSS evidence and truth" {
 
     var overlapping = [_]nr.pss_detector.Candidate{ original.candidates[0], original.candidates[0] };
     overlapping[1].sample_index += 100;
-    try cli.json("report.json", manifest.DetectionReport{ .schema_version = 2, .sample_count = 8192, .candidates = &overlapping });
+    try cli.json("report.json", manifest.DetectionReport{ .schema_version = 3, .sample_count = 8192, .candidates = &overlapping });
     try cli.fails(&.{ "compare", truth, "report.json" }, "InvalidCandidate");
 
     try cli.json("report.json", original);
     for ([_]manifest.TruthManifest{
-        .{ .schema_version = 2, .sample_count = 8192, .expected = .{ .sample_index = 4096, .n_id_2 = 1, .pci = 127 } },
-        .{ .schema_version = 2, .sample_count = 8192, .expected = .{ .sample_index = 4096, .n_id_2 = 1, .n_id_1 = 42 } },
-        .{ .schema_version = 2, .sample_count = 8192, .expected = .{ .sample_index = 4096, .n_id_2 = 1, .n_id_1 = 42, .pci = 128 } },
-        .{ .schema_version = 2, .sample_count = 8192, .expected = .{ .sample_index = 8192 - 1607, .n_id_2 = 1, .n_id_1 = 42, .pci = 127 } },
+        .{ .schema_version = 3, .sample_count = 8192, .expected = .{ .sample_index = 4096, .n_id_2 = 1, .pci = 127 } },
+        .{ .schema_version = 3, .sample_count = 8192, .expected = .{ .sample_index = 4096, .n_id_2 = 1, .n_id_1 = 42 } },
+        .{ .schema_version = 3, .sample_count = 8192, .expected = .{ .sample_index = 4096, .n_id_2 = 1, .n_id_1 = 42, .pci = 128 } },
+        .{ .schema_version = 3, .sample_count = 8192, .expected = .{ .sample_index = 8192 - 1607, .n_id_2 = 1, .n_id_1 = 42, .pci = 127 } },
     }) |invalid| {
         try cli.json("truth.json", invalid);
         try cli.fails(&.{ "compare", "truth.json", "report.json" }, "InvalidTruth");
@@ -405,16 +429,21 @@ test "CSV columns preserve missing evidence and candidate identities" {
     try testing.expectEqualStrings("8192", try column(info, "sample_count"));
     const pss = try cli.run(&.{ "detect", capture, "--format", "csv" }, 0);
     try testing.expectEqualStrings("4096", try column(pss, "sample_index"));
+    try testing.expectEqualStrings("0", try column(pss, "coarse_cfo_hz"));
+    try testing.expect(@abs(try std.fmt.parseFloat(f64, try column(pss, "cfo_hz"))) < 1);
     for ([_][]const u8{ "n_id_1", "pci", "sss_score", "competing_nid1", "competing_nid1_score" }) |field|
         try testing.expectEqualStrings("", try column(pss, field));
     try testing.expectEqualStrings("pss_only", try column(pss, "status"));
     try cli.write("detection.json", try cli.run(&.{ "detect", capture }, 0));
     const compared = try cli.run(&.{ "compare", "data/truth.json", "detection.json", "--format", "csv" }, 0);
     try testing.expectEqualStrings("1", try column(compared, "matches"));
+    try testing.expectEqualStrings("0", try column(compared, "wrong_pci"));
+    try testing.expectEqualStrings("0", try column(compared, "timing_error_samples"));
+    try testing.expectEqualStrings(try column(pss, "cfo_hz"), try column(compared, "cfo_error_hz"));
 
     _ = try cli.run(&.{ "generate", "full", "--kind", "ssb" }, 0);
     const full = try cli.run(&.{ "detect", "full/capture.json", "--format", "csv" }, 0);
-    try testing.expectEqualStrings("2", try column(full, "schema_version"));
+    try testing.expectEqualStrings("3", try column(full, "schema_version"));
     try testing.expectEqualStrings("42", try column(full, "n_id_1"));
     try testing.expectEqualStrings("127", try column(full, "pci"));
     try testing.expectEqualStrings("candidate_pci", try column(full, "status"));
@@ -433,10 +462,89 @@ test "help flags, invalid options and leading dashes never create output directo
         &.{ "inspect", "invalid", "--format", "xml" },
         &.{ "generate", "bad", "--n-id-1", "42" },
         &.{ "generate", "bad", "--beta-pss", "2" },
+        &.{ "generate", "bad", "--kind", "silence", "--cfo-hz", "0" },
+        &.{ "generate", "bad", "--kind", "noise", "--snr-db", "10" },
+        &.{ "generate", "bad", "--kind", "tone", "--tap", "0:1,0" },
+        &.{ "generate", "bad", "--tap", "0:1" },
+        &.{ "generate", "bad", "--seed", "0" },
+        &.{ "generate", "bad", "--noise-rms", "1" },
+        &.{ "detect", "bad", "--cfo-hz", "123" },
+        &.{ "inspect", "bad", "--snr-db", "5" },
     }) |args| _ = try cli.run(args, 2);
     try cli.fails(&.{ "generate", "bad", "--n-id-2", "3" }, "InvalidCellId");
+    try cli.fails(&.{ "generate", "bad", "--kind", "noise", "--noise-rms", "0" }, "InvalidNoiseRms");
+    try cli.fails(&.{ "generate", "bad", "--tap", "3:0,0" }, "InvalidTaps");
     try cli.fails(&.{ "generate", "bad", "--kind", "ssb", "--n-id-1", "336" }, "InvalidCellId");
     try cli.fails(&.{ "generate", "bad", "--kind", "ssb", "--start", "36", "--samples", "2191" }, "IncompletePssBurst");
     for ([_][]const u8{ "--help", "-h", "-x", "bad" }) |name|
         try testing.expectError(error.FileNotFound, cli.tmp.dir.access(io, name, .{}));
+}
+
+test "noise and impaired SSB replay through files and compare with timing tolerance" {
+    var cli: Cli = .{ .tmp = testing.tmpDir(.{}) };
+    defer cli.deinit();
+    for ([_][]const u8{ "a", "b" }) |dir| {
+        _ = try cli.run(&.{ "generate", dir, "--kind", "noise", "--noise-rms", "0.5", "--seed", "36" }, 0);
+    }
+    try testing.expectEqualSlices(u8, try cli.read("a/samples.cf32"), try cli.read("b/samples.cf32"));
+    _ = try cli.run(&.{ "generate", "c", "--kind", "noise", "--noise-rms", "0.5", "--seed", "37" }, 0);
+    try testing.expect(!std.mem.eql(u8, try cli.read("a/samples.cf32"), try cli.read("c/samples.cf32")));
+    const noise = try cli.report(manifest.Inspection, &.{ "inspect", "a/capture.json" });
+    try testing.expectApproxEqAbs(0.25, noise.energy / 8192, 0.02);
+    const empty = try cli.report(manifest.DetectionReport, &.{ "detect", "a/capture.json" });
+    try testing.expectEqual(0, empty.candidates.len);
+    try cli.compare("a/truth.json", empty, .{});
+
+    for ([_][]const u8{ "first", "second" }) |dir| {
+        _ = try cli.run(&.{
+            "generate", dir,  "--kind", "ssb",   "--cfo-hz", "-3750",   "--snr-db", "10",
+            "--seed",   "81", "--tap",  "5:1,0", "--tap",    "8:0,0.2",
+        }, 0);
+    }
+    try testing.expectEqualSlices(u8, try cli.read("first/samples.cf32"), try cli.read("second/samples.cf32"));
+    const detected = try cli.report(manifest.DetectionReport, &.{ "detect", "first/capture.json" });
+    try testing.expectEqual(1, detected.candidates.len);
+    const peak = detected.candidates[0];
+    try testing.expectEqual(127, peak.pci.?);
+    try testing.expectEqual(4101, peak.sample_index);
+    try testing.expect(@abs(peak.cfo_hz + 3750) < 500);
+    try cli.compare("first/truth.json", detected, .{ .misses = 1, .false_alarms = 1 });
+    const report = try cli.report(nr.compare.CompareReport, &.{
+        "compare", "first/truth.json", "detection.json", "--timing-tolerance", "5",
+    });
+    try testing.expectEqual(nr.compare.CompareReport{
+        .matches = 1,
+        .timing_error_samples = 5,
+        .cfo_error_hz = peak.cfo_hz + 3750,
+    }, report);
+}
+
+test "tolerant comparison chooses the nearest correct PCI and resolves equidistant peaks by time" {
+    var cli: Cli = .{ .tmp = testing.tmpDir(.{}) };
+    defer cli.deinit();
+    const capture = try cli.fixture("pci127_ssb_idx4096", "capture.json");
+    const detected = try cli.report(manifest.DetectionReport, &.{ "detect", capture });
+    var peaks = [3]nr.pss_detector.Candidate{ detected.candidates[0], detected.candidates[0], detected.candidates[0] };
+    peaks[0].sample_index = 5000;
+    peaks[1].sample_index = 4396;
+    peaks[2].sample_index = 3796;
+    peaks[2].cfo_hz = -25;
+    var truth: manifest.TruthManifest = .{ .schema_version = 3, .sample_count = 8192, .expected = .{
+        .sample_index = 4096,
+        .n_id_2 = 1,
+        .n_id_1 = 42,
+        .pci = 127,
+        .cfo_hz = 20,
+    } };
+    const report: manifest.DetectionReport = .{ .schema_version = 3, .sample_count = 8192, .candidates = &peaks };
+    const expected: nr.compare.CompareReport = .{ .matches = 1, .false_alarms = 2, .timing_error_samples = -300, .cfo_error_hz = -45 };
+    try testing.expectEqual(expected, try nr.compare.evaluateWithTolerance(truth, report, 1000));
+    std.mem.reverse(nr.pss_detector.Candidate, &peaks);
+    try testing.expectEqual(expected, try nr.compare.evaluateWithTolerance(truth, report, 1000));
+    truth.expected.?.cfo_hz = null;
+    try testing.expectEqual(null, (try nr.compare.evaluateWithTolerance(truth, report, 1000)).cfo_error_hz);
+    truth.expected.?.cfo_hz = std.math.inf(f64);
+    try testing.expectError(error.InvalidTruth, truth.validate());
+    peaks[0].cfo_hz = std.math.nan(f64);
+    try testing.expectError(error.InvalidCandidate, report.validate());
 }

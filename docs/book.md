@@ -3,8 +3,9 @@
 Truffe finds the first useful sample of a 5G NR primary synchronization
 signal (PSS) in an offline I/Q capture. It uses the secondary synchronization
 signal (SSS) to recover a candidate physical cell identity (PCI) when the
-evidence is strong enough. The receiver assumes zero carrier-frequency offset
-and a flat channel. Cells can reuse a PCI.
+evidence is strong enough. The receiver searches for carrier-frequency offset
+(CFO) between −7,500 and +7,500 Hz. It has no channel equalizer. Cells can
+reuse a PCI.
 
 ## Toolchain and workflow
 
@@ -18,10 +19,11 @@ Common commands:
 
 ```sh
 zig fmt --check .          # verify canonical formatting
-zig build check            # compile the CLI, fixture generator and tests
+zig build check            # compile the CLI, tools and tests
 zig build test             # run unit tests, fixture checks and CLI tests
 zig build fixtures:check   # check stored fixture bytes without writing
 zig build fixtures         # regenerate reference vectors and captures
+zig build eval -Doptimize=safe  # run the seeded 5 ms study
 zig build                  # build debug binary into zig-out/bin/truffe
 zig build run -- --help    # run CLI directly
 zig build -Doptimize=safe  # safety-checked optimized build
@@ -39,6 +41,7 @@ mise run check             # compile check
 mise run test              # run the same test suite
 mise run fixtures:check    # verify the reference files
 mise run fixtures          # regenerate the reference files
+mise run eval              # measure detection and multipath in safe mode
 mise run build             # debug build
 mise run build:safe        # safety-checked release build
 mise run build:fast        # unchecked release build for benchmarks
@@ -106,6 +109,11 @@ manifest. These examples use the same shell variables as above.
 "$bin" generate "$work/quiet" --kind silence
 "$bin" generate "$work/impulse" --kind impulse --start 700
 "$bin" generate "$work/tone" --kind tone --tone-bin -64
+"$bin" generate "$work/noise" --kind noise --noise-rms 0.5 --seed 36
+"$bin" generate "$work/faded" --kind ssb --samples 38400 --start 4096 \
+  --cfo-hz -3750 --snr-db 10 --seed 81 --tap 5:1,0 --tap 8:0,0.2
+"$bin" detect "$work/faded/capture.json" > "$work/faded.json"
+"$bin" compare "$work/faded/truth.json" "$work/faded.json" --timing-tolerance 5
 "$bin" detect "$work/quiet/capture.json"
 ```
 
@@ -125,9 +133,37 @@ Exit code 0 means the command completed, including an empty result or a
 comparison with misses. Code 2 indicates a command or option parsing error.
 Code 1 indicates an input, generation or I/O error. Diagnostics go to stderr.
 
+### Synthetic channels and SNR
+
+For `pss`, `pss_sss` and `ssb`, the generator builds the clean waveform
+including gain, PSS boost and prefixes. It then applies these operations in order.
+
+1. Up to 16 CLI taps use `--tap DELAY:RE,IM`. Delays are nonnegative whole
+   samples. Divide every complex gain by `sqrt(sum |h|²)`, then sum delayed
+   copies of the input. The causal filter walks backwards to preserve unread
+   inputs. Samples outside the capture are zero and the tail is truncated.
+   Tap power must be positive. Omitting taps leaves the channel flat.
+2. `--cfo-hz f` multiplies sample `i` by `exp(+j 2π f i / 7680000)` from the
+   start of the capture. The default is zero.
+3. `--snr-db S` adds circular complex white Gaussian noise to every sample.
+   Omitting it leaves the burst noiseless. With gain `g` and PSS scale `β`,
+   clean mean power over the 512 useful PSS samples is
+   `P_pss = |g|² β² 127 / 512²`. Define `S = 10 log10(P_pss / P_noise)`.
+   Each I and Q component has standard deviation
+   `sqrt(P_pss × 10^(−S/10) / 2)`. Neither padding nor fading changes the
+   reference. PSS subcarrier Es/N0 in dB is `S + 10 log10(512/127)`, about
+   `S + 6.0547`.
+
+For `--kind noise`, `--noise-rms` sets the positive complex RMS (default 1).
+Each component has standard deviation RMS/√2. Both noise modes accept
+`--seed`, an unsigned 64-bit integer defaulting to zero. Zig's
+`std.Random.DefaultPrng` supplies two `floatNorm(f64)` draws per sample.
+The same options and seed replay the capture with the pinned toolchain.
+All impairment values must be finite.
+
 ## File and report formats
 
-All reports and manifests use `schema_version = 2`. The CLI rejects unknown
+All reports and manifests use `schema_version = 3`. The CLI rejects unknown
 fields and older schema versions. JSON inputs may be up to 65,536 bytes each.
 The loader resolves the I/Q filename relative to the capture manifest, so
 the working directory can be anywhere. It accepts a single regular filename and
@@ -136,7 +172,7 @@ such as named pipes.
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "profile": "fr1-15khz-7p68msps-case-a",
   "sample_format": "cf32_le",
   "sample_rate_hz": 7680000,
@@ -155,12 +191,14 @@ Only the evaluator reads `truth.json`. Its `expected` field holds one burst
 or `null` for a negative capture.
 
 ```json
-{"schema_version":2,"sample_count":8192,"expected":{"sample_index":4096,"n_id_2":1,"n_id_1":42,"pci":127}}
+{"schema_version":3,"sample_count":8192,"expected":{"sample_index":4096,"n_id_2":1,"n_id_1":42,"pci":127,"cfo_hz":3750}}
 ```
 
 For PSS alone, omit both `n_id_1` and `pci` or set both to `null`. A PCI
 requires both values, the correct identity equation and at least 1,608 samples
 remaining at the expected index. All bursts require a complete useful PSS.
+Generated truth records the useful start before channel delay and the injected
+CFO. The optional expected `cfo_hz` must be finite when supplied.
 
 The JSON reports use the following fields. CSV uses the same names in the
 order shown, with one header row. The capture CSV follows the field order
@@ -170,9 +208,9 @@ in the example above.
 | --- | --- |
 | `inspect` | `profile`, `sample_rate_hz`, `sample_count`, `energy` (sum of squared magnitudes), `peak_magnitude` |
 | `detect` | `sample_count`, `candidates` (an array of the candidate objects below) |
-| `compare` | `matches`, `misses`, `false_alarms`, `ambiguous` |
+| `compare` | `matches`, `misses`, `false_alarms`, `ambiguous`, `wrong_pci`, `timing_error_samples`, `cfo_error_hz` |
 
-Each candidate contains `sample_index`, `n_id_2`, `score`, `competing_nid2`,
+Each candidate contains `sample_index`, `coarse_cfo_hz`, `cfo_hz`, `n_id_2`, `score`, `competing_nid2`,
 `competing_nid2_score`, `n_id_1`, `pci`, `sss_score`, `competing_nid1`,
 `competing_nid1_score` and `status`, in that order. Detection CSV repeats the
 schema and sample count before those fields. JSON nulls become empty CSV
@@ -191,16 +229,24 @@ Scores must be finite and lie in [0, 1]. Each runner-up score must be at
 most the winning score. The two identities in a scored pair must differ.
 Candidates must be spaced at least 512 samples apart, and every status must
 match the PSS/SSS thresholds, 2x margins and 1,608-sample lookahead geometry.
+The coarse CFO must belong to the seven-point grid. The refined estimate
+must be finite and within 15,000 Hz of that hypothesis.
 
 `compare` requires equal sample counts and evaluates candidates independently
-of their order. It accepts at most one match, always at the exact sample index
-and `n_id_2`. PSS-only truth accepts `pss_only` or `incomplete_window`. PCI
+of their order. It accepts at most one match. Timing is exact by default.
+`--timing-tolerance N` permits up to N samples early or late, inclusive.
+The closest matching identity wins, with ties going to the earlier index.
+The `n_id_2` must match. PSS-only truth accepts `pss_only` or `incomplete_window`. PCI
 truth requires `candidate_pci` with the exact `n_id_1` and `pci`. If timing and
 PSS identity are correct but the expected PCI is missing, a single PSS-only
 result at that offset gives a miss alone. A wrong or invented PCI counts as a
 false alarm and leaves a miss unless another candidate matches. Other incorrect
 or extra accepted results also count as false alarms. Both ambiguous statuses
 increment `ambiguous` separately and cannot satisfy the expected burst.
+The `wrong_pci` count is the subset of false alarms that report a different
+PCI inside the timing tolerance when truth specifies a PCI. Both errors are
+signed, detected minus expected. They are null on a miss or negative capture.
+CFO error is also null when truth omits the offset.
 
 ## Transform and detection conventions
 
@@ -225,19 +271,31 @@ Captures shorter than a symbol yield no candidates.
 
 For a window `x` and reference `r`, the score is
 `|sum(x * conj(r))|² / (sum(|x|²) * sum(|r|²))`. The detector sums window
-energy directly in `f64` once per offset for all three templates. This avoids
+energy directly in `f64` once per offset for all 21 hypotheses. This avoids
 subtraction drift when a strong burst leaves the window. It skips non-finite
 results and windows below energy `1e-12`.
 
-The provisional PSS score threshold is 0.25. At each surviving offset, the
-strongest other identity supplies the competing score. Global selection takes
+Each of three PSS identities has seven pre-rotated conjugates at
+−7500, −5000, −2500, 0, +2500, +5000 and +7500 Hz. At an offset, equal
+scores favor the lower grid index, then the lower identity. The competing
+score is the strongest *other identity across the whole grid*. A second
+frequency for the same identity cannot disqualify a mid-grid signal.
+The frozen PSS threshold is 0.15. Global selection takes
 up to eight peaks in descending score order, breaking ties by earlier index
 and then smaller identity. Selected starts must be at least 512 samples apart.
 See [the peak selection decision](decisions/0001-global-peak-selection.md).
 
-Only selected PSS peaks that score at least twice as high as their runner-up
-go on to SSS. Starting 1,096 samples after each useful PSS start, the
-receiver copies 512 samples, transforms them and collects the 127 sync bins
+Each selected peak gets a fine CFO estimate. Correlate each half of the
+useful PSS against the winning template to obtain `c0` and `c1`. Add
+`arg(c1 × conj(c0)) × 7680000 / (2π × 256)` Hz to the coarse hypothesis.
+Derotate by that estimate and repeat with the unrotated reference to reduce
+bias from uneven energy in the halves. A zero or non-finite product or an
+estimate outside the pull-in interval leaves the coarse value in place.
+
+Only PSS peaks scoring at least twice their runner-up go on to SSS.
+Starting 1,096 samples after each useful PSS start, the receiver multiplies
+sample `k` of the 512-sample SSS window by `exp(−j 2π cfo_hz k / 7680000)`.
+It transforms the corrected window and collects the 127 sync bins
 in order, 448..511 then 0..62. It sums energy only over these bins so PBCH
 sidebands cannot pass the energy gate. The minimum is `5.12e-10`, equivalent
 to `1e-12` in the time domain under the unscaled FFT.
@@ -246,9 +304,138 @@ For each of 336 possible `n_id_1` values at the selected `n_id_2`, the score
 is `|sum(y[n] * d_sss[n])|² / (127 * sum(|y[n]|²))`. The squared magnitude
 makes the result insensitive to a common phase rotation of SSS relative
 to PSS. Each of three shifts of the first sign sequence serves 112 shifts
-of the second. Equal scores favor the smaller identity. The provisional
-minimum score is 0.25 and the winner must score at least twice the runner-up.
-See [the SSS search decision](decisions/0002-sss-after-peak-selection.md).
+of the second. Equal scores favor the smaller identity. The frozen
+minimum score is 0.15 and the winner must score at least twice the runner-up.
+See [the SSS search decision](decisions/0002-sss-after-peak-selection.md)
+and [the CFO and threshold decision](decisions/0003-cfo-search-and-calibrated-thresholds.md).
+
+## Seeded 5 ms study
+
+These measurements come from `mise run eval` with Zig 0.17.1 on x86_64
+Linux, optimize mode `safe`. The runner passes 38,400 complex `f64` samples
+directly from generator to detector. CLI tests cover conversion to and from
+`cf32_le` separately. The runner reuses its template bank and scratch space.
+All runs use the same frozen thresholds.
+
+### Noise calibration and held-out noise
+
+Each observation is the maximum normalized PSS score over 37,889 complete
+windows and 21 hypotheses per window, before the score threshold. The noise
+has unit complex RMS. The two sets use disjoint seeds.
+
+| Set | Inclusive seeds | Captures | Minimum | Median | Maximum | False alarms/capture |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Calibration check | 1000–1019 | 20 | 0.022008 | 0.024917 | 0.030272 | 0.0000 |
+| Held out | 2000–2029 | 30 | 0.021648 | 0.025890 | 0.032209 | 0.0000 |
+
+No noise peak reached 0.15. Thirty held-out captures give limited evidence
+about rare false alarms. These observations apply to the 5 ms search length.
+
+### Held-out complete SSBs
+
+Seeds 2100–2288 advance by trial, then CFO, then SNR in table order.
+Each seed drives AWGN. A separate PRNG seeded with the trial seed plus
+10,000 selects PCI, useful start (36–36,200) and phase. Gain magnitude is
+0.5 and PSS scale is 1. Each row has three captures per CFO. The seven
+hit counts run in order of **−7500, −3750, −1250, 0, +1250, +3750, +7500 Hz**.
+
+A hit requires the correct PCI within ±2 samples. The timing column gives
+mean and maximum absolute error in samples. The split-half column gives
+RMSE and maximum absolute error in Hz. The CP column gives RMSE in Hz
+using the phase between the 36-sample prefix and repeated tail, unwrapped
+around the winning coarse CFO. Both estimators use the same detected start.
+Error statistics include matches only. A dash means no observations.
+
+| SNR dB | Hits (rate) | Hits by CFO | Misses | Wrong PCI | FA/capture | Ambiguous | Timing mean / max | Split RMSE / max | CP RMSE |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| -10 | 0/21 (0.0%) | 0 0 0 0 0 0 0 | 21 | 0 | 0.0000 | 0 | - / - | - / - | - |
+| -8 | 2/21 (9.5%) | 1 0 0 0 0 1 0 | 19 | 0 | 0.0000 | 0 | 0.000 / 0 | 265.61 / 301.49 | 2372.76 |
+| -6 | 21/21 (100.0%) | 3 3 3 3 3 3 3 | 0 | 0 | 0.0000 | 0 | 0.000 / 0 | 611.76 / 1759.04 | 2264.72 |
+| -4 | 21/21 (100.0%) | 3 3 3 3 3 3 3 | 0 | 0 | 0.0000 | 0 | 0.000 / 0 | 464.82 / 1034.04 | 978.18 |
+| -2 | 21/21 (100.0%) | 3 3 3 3 3 3 3 | 0 | 0 | 0.0000 | 0 | 0.000 / 0 | 383.11 / 786.42 | 522.79 |
+| 0 | 21/21 (100.0%) | 3 3 3 3 3 3 3 | 0 | 0 | 0.0000 | 0 | 0.000 / 0 | 316.47 / 696.82 | 472.22 |
+| 3 | 21/21 (100.0%) | 3 3 3 3 3 3 3 | 0 | 0 | 0.0000 | 0 | 0.000 / 0 | 239.81 / 609.84 | 357.59 |
+| 6 | 21/21 (100.0%) | 3 3 3 3 3 3 3 | 0 | 0 | 0.0000 | 0 | 0.000 / 0 | 142.98 / 291.00 | 174.66 |
+| 10 | 21/21 (100.0%) | 3 3 3 3 3 3 3 | 0 | 0 | 0.0000 | 0 | 0.000 / 0 | 99.16 / 246.79 | 129.92 |
+
+All 149 matches had exact timing. At −8 dB only two captures matched, so
+the low RMSE there says little about performance on the 19 misses. Each
+tested SNR from −6 dB upward gave 21 matches in 21 trials.
+
+### Multipath and unequalized SSS
+
+The same seven CFOs use seeds 3000–3006, one per frequency. Reusing these
+seeds across channels and noise levels pairs each trial with the same PCI,
+offset and phase. The generator normalizes the gains below to unit summed
+tap power. Delays count complex samples.
+
+| Channel | Delays | Complex gains before normalization |
+| --- | --- | --- |
+| flat | 0 | 1 |
+| mild | 0, 3 | 1, 0.4j |
+| selective | 0, 6 | 1, 0.8 |
+| equal | 0, 8 | 1, 1 |
+| near-CP | 0, 12, 28 | 0.7, 0.5 exp(j1.2), 0.5 exp(−j0.8) |
+| beyond-CP | 0, 44 | 0.75, 0.66j |
+| dense6 | 0, 5, 11, 17, 23, 30 | all 1 |
+| dense8 | 0, 4, 9, 14, 19, 24, 29, 35 | all 1 |
+
+Each row covers seven captures. Clean means no added noise. Exact and
+window counts require the right PCI at zero error or within the largest
+tap delay in either direction, respectively. Wrong PCI uses the same window. The signed
+timing range includes detected peaks within 48 samples of the original
+start, so it also shows peaks just outside the matching window.
+
+PSS is the median capture maximum before thresholding. SSS and margin are
+medians of the reported SSS score and winner/runner-up ratio at those peaks.
+Each populated SSS cell has seven observations. A dash means the blind
+search found no peak. The last column isolates SSS by scoring the original
+useful window with known CFO and PSS identity after blind detection. It
+shows median score and correct identifications passing both gates. This
+diagnostic cannot change the blind result.
+
+| Channel | SNR dB | Timing range | PSS | SSS | Margin | Exact | Window | Wrong PCI | Known-sync SSS (hits) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| flat | clean | 0..0 | 0.978 | 1.000 | 55.81 | 7/7 | 7/7 | 0 | 1.000 (7/7) |
+| flat | 10 | 0..0 | 0.890 | 0.975 | 40.74 | 7/7 | 7/7 | 0 | 0.976 (7/7) |
+| flat | 0 | 0..0 | 0.482 | 0.800 | 20.89 | 7/7 | 7/7 | 0 | 0.800 (7/7) |
+| mild | clean | 0..0 | 0.856 | 0.874 | 26.27 | 7/7 | 7/7 | 0 | 0.874 (7/7) |
+| mild | 10 | 0..0 | 0.778 | 0.853 | 25.03 | 7/7 | 7/7 | 0 | 0.853 (7/7) |
+| mild | 0 | 0..0 | 0.417 | 0.690 | 17.92 | 7/7 | 7/7 | 0 | 0.695 (7/7) |
+| selective | clean | 0..0 | 0.520 | 0.530 | 9.96 | 7/7 | 7/7 | 0 | 0.530 (7/7) |
+| selective | 10 | 0..0 | 0.458 | 0.515 | 9.59 | 7/7 | 7/7 | 0 | 0.515 (7/7) |
+| selective | 0 | -1..0 | 0.219 | 0.385 | 7.83 | 6/7 | 7/7 | 0 | 0.404 (7/7) |
+| equal | clean | -1..-1 | 0.492 | 0.500 | 11.62 | 0/7 | 7/7 | 0 | 0.496 (7/7) |
+| equal | 10 | -1..9 | 0.454 | 0.491 | 10.67 | 0/7 | 4/7 | 0 | 0.480 (7/7) |
+| equal | 0 | -1..9 | 0.262 | 0.408 | 8.82 | 0/7 | 3/7 | 0 | 0.395 (7/7) |
+| near-CP | clean | 0..0 | 0.492 | 0.497 | 11.93 | 7/7 | 7/7 | 0 | 0.498 (7/7) |
+| near-CP | 10 | 0..0 | 0.437 | 0.482 | 11.15 | 7/7 | 7/7 | 0 | 0.482 (7/7) |
+| near-CP | 0 | 0..0 | 0.235 | 0.390 | 7.91 | 7/7 | 7/7 | 0 | 0.390 (7/7) |
+| beyond-CP | clean | 0..0 | 0.558 | 0.564 | 14.42 | 7/7 | 7/7 | 0 | 0.564 (7/7) |
+| beyond-CP | 10 | 0..0 | 0.504 | 0.547 | 14.24 | 7/7 | 7/7 | 0 | 0.547 (7/7) |
+| beyond-CP | 0 | 0..0 | 0.278 | 0.437 | 10.06 | 7/7 | 7/7 | 0 | 0.440 (7/7) |
+| dense6 | clean | 1..2 | 0.205 | 0.203 | 4.50 | 0/7 | 7/7 | 0 | 0.174 (7/7) |
+| dense6 | 10 | 1..2 | 0.184 | 0.194 | 3.69 | 0/7 | 7/7 | 0 | 0.165 (7/7) |
+| dense6 | 0 | - | 0.095 | - | - | 0/7 | 0/7 | 0 | 0.121 (1/7) |
+| dense8 | clean | 1..1 | 0.215 | 0.213 | 5.39 | 0/7 | 7/7 | 0 | 0.166 (7/7) |
+| dense8 | 10 | 1..2 | 0.195 | 0.202 | 4.68 | 0/7 | 7/7 | 0 | 0.158 (6/7) |
+| dense8 | 0 | - | 0.106 | - | - | 0/7 | 0/7 | 0 | 0.118 (2/7) |
+
+The equal paths split timing between the two arrivals. At +10 and 0 dB,
+peaks ranged from one sample early to nine late. A peak at +9 falls outside
+the ±8 window even if its PCI is right. The path delayed by 44 samples
+extends past the 36-sample prefix, yet its stronger direct path still gave
+exact recovery in all 21 trials.
+
+The dense channels show two losses. At +10 dB both recovered 7/7 PCIs
+within the tap window, with peaks one or two samples late. At 0 dB the
+median maximum PSS scores fell to 0.095 and 0.106. No PSS peak passed, so
+the blind detector never ran SSS. Even with known synchronization, the
+median SSS scores fell below 0.15, giving only 1/7 and 2/7 correct
+identifications. Frequency-selective fading changes amplitude and phase
+across the 127 bins. A common phase correction cannot undo those changes.
+These results describe the listed taps and seeds, with no universal limit
+on the number of paths.
 
 ## Independent fixtures
 
@@ -265,7 +452,7 @@ vectors for PCIs 0, 127 and 1007. The tool sums occupied carriers at signed
 frequencies directly and copies the last 36 useful samples into each prefix.
 The original PSS recordings retain their sample bytes.
 
-The four full blocks follow [TS 38.211 sections 5.2.1, 7.3.3, 7.4.1.4 and 7.4.3](https://www.etsi.org/deliver/etsi_ts/138200_138299/138211/17.11.00_60/ts_138211v171100p.pdf).
+The six full blocks follow [TS 38.211 sections 5.2.1, 7.3.3, 7.4.1.4 and 7.4.3](https://www.etsi.org/deliver/etsi_ts/138200_138299/138211/17.11.00_60/ts_138211v171100p.pdf).
 They use SSB index zero and half-frame zero. Symbols 1 and 3 use all 240
 subcarriers. Symbol 2 carries PBCH on 0..47 and 192..239 alongside SSS.
 The DM-RS comb occupies 144 resource elements at `k = 4m + (PCI mod 4)`.
@@ -293,6 +480,11 @@ component.
 | `pci0_ssb_idx584` | `candidate_pci` | -0.75j | √2 | 3072 |
 | `pci502_ssb_idx400` | `candidate_pci` | 0.6 - 0.3j | √2 | 3072 |
 | `pci1007_ssb_idx1132` | `candidate_pci` | -0.375 + 0.625j | 1 | 4096 |
+| `pci127_ssb_cfo_pos3750_idx4096` | `candidate_pci` | 0.5 + 0.25j | 1 | 8192 |
+| `pci502_ssb_cfo_neg7500_idx400` | `candidate_pci` | 0.6 - 0.3j | √2 | 3072 |
+
+The last two recordings rotate the direct carrier sums at +3,750 and
+−7,500 Hz respectively, including each prefix at its own sample position.
 
 `zig build test` verifies every fixture byte, runs a noiseless detector sweep
 over all 1,008 PCIs and drives the CLI in temporary directories. The CLI
@@ -331,6 +523,7 @@ about detection on any external recording.
 | `src/manifest.zig`, `src/compare.zig` | Schemas, validation, report formatting and truth evaluation |
 | `src/main.zig` | CLI parsing, file I/O and allocations from the command's arena |
 | `tools/generate_independent_fixtures.zig` | Independent reference vectors, carrier sums and byte checks |
+| `tools/evaluate_study.zig` | Seeded noise, SNR, CFO and multipath measurements |
 | `tests/cli_test.zig` | Integration tests against the built CLI |
 | `build.zig`, `build.zig.zon` | Package inputs, executable, compile checks and test graph |
 

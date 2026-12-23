@@ -4,7 +4,7 @@ const detector = nr.pss_detector;
 const profile = nr.Profile.fr1_15khz_case_a;
 const Writer = std.Io.Writer;
 
-pub const schema_version = 2;
+pub const schema_version = 3;
 pub const Format = enum { json, csv };
 
 pub fn writeReport(writer: *Writer, format: Format, report: anytype) !void {
@@ -71,11 +71,13 @@ pub const TruthManifest = struct {
         n_id_2: u8,
         n_id_1: ?u16 = null,
         pci: ?u16 = null,
+        cfo_hz: ?f64 = null,
     },
 
     pub fn validate(self: TruthManifest) !void {
         try validateHeader(self.schema_version, self.sample_count);
         if (self.expected) |e| {
+            if (e.cfo_hz) |hz| if (!std.math.isFinite(hz)) return error.InvalidTruth;
             if (e.n_id_2 >= nr.n_id_2_count or e.sample_index >= detector.windowCount(self.sample_count))
                 return error.InvalidTruth;
             if (e.n_id_1) |id| {
@@ -101,6 +103,9 @@ pub const DetectionReport = struct {
         try validateHeader(self.schema_version, self.sample_count);
         if (self.candidates.len > detector.max_candidates) return error.InvalidCandidate;
         for (self.candidates, 0..) |c, i| {
+            if (std.mem.findScalar(f64, &detector.coarse_cfo_grid, c.coarse_cfo_hz) == null or
+                !std.math.isFinite(c.cfo_hz) or @abs(c.cfo_hz - c.coarse_cfo_hz) > profile.subcarrier_spacing_hz)
+                return error.InvalidCandidate;
             if (c.sample_index >= detector.windowCount(self.sample_count) or
                 c.n_id_2 >= nr.n_id_2_count or c.competing_nid2 >= nr.n_id_2_count or c.n_id_2 == c.competing_nid2 or
                 !validScores(c.score, c.competing_nid2_score) or c.score < detector.min_score)
@@ -146,11 +151,11 @@ pub const DetectionReport = struct {
     }
 
     fn writeCsv(self: DetectionReport, writer: *Writer) !void {
-        try writer.writeAll("schema_version,sample_count,sample_index,n_id_2,score,competing_nid2,competing_nid2_score," ++
+        try writer.writeAll("schema_version,sample_count,sample_index,coarse_cfo_hz,cfo_hz,n_id_2,score,competing_nid2,competing_nid2_score," ++
             "n_id_1,pci,sss_score,competing_nid1,competing_nid1_score,status\n");
         for (self.candidates) |c| {
-            try writer.print("{d},{d},{d},{d},{d},{d},{d}", .{
-                self.schema_version, self.sample_count, c.sample_index,         c.n_id_2,
+            try writer.print("{d},{d},{d},{d},{d},{d},{d},{d},{d}", .{
+                self.schema_version, self.sample_count, c.sample_index,         c.coarse_cfo_hz, c.cfo_hz, c.n_id_2,
                 c.score,             c.competing_nid2,  c.competing_nid2_score,
             });
             inline for (.{ c.n_id_1, c.pci, c.sss_score, c.competing_nid1, c.competing_nid1_score }) |field| {

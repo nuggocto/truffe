@@ -43,9 +43,22 @@ pub fn build(b: *std.Build) void {
         .root_module = exe_mod,
     });
 
-    const check_step = b.step("check", "Compile the CLI, fixture tool and tests");
+    const check_step = b.step("check", "Compile the CLI, tools and tests");
     check_step.dependOn(&mod_tests.step);
     check_step.dependOn(&exe_tests.step);
+
+    const study = b.addExecutable(.{
+        .name = "evaluate_study",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/evaluate_study.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "truffe", .module = truffe_mod }},
+        }),
+    });
+    check_step.dependOn(&study.step);
+    const eval = b.addRunArtifact(study);
+    b.step("eval", "Measure blind detection on seeded 5 ms captures").dependOn(&eval.step);
 
     const run_mod_tests = b.addRunArtifact(mod_tests);
     const run_exe_tests = b.addRunArtifact(exe_tests);
