@@ -233,8 +233,9 @@ const Output = struct {
     io: std.Io,
     arena: std.mem.Allocator,
     check: bool,
+    verified: usize = 0,
 
-    fn file(self: Output, path: []const u8, data: []const u8) !void {
+    fn file(self: *Output, path: []const u8, data: []const u8) !void {
         const cwd = std.Io.Dir.cwd();
         if (self.check) {
             errdefer std.debug.print("Missing or stale fixture {s}\n", .{path});
@@ -246,17 +247,46 @@ const Output = struct {
             var digest: [32]u8 = undefined;
             std.crypto.hash.sha2.Sha256.hash(stored, &digest, .{});
             if (!std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), expected)) return error.FixtureDigestMismatch;
+            self.verified += 1;
         } else {
             try cwd.createDirPath(self.io, std.Io.Dir.path.dirname(path).?);
             try cwd.writeFile(self.io, .{ .sub_path = path, .data = data });
         }
     }
 
-    fn json(self: Output, path: []const u8, value: anytype) !void {
+    fn json(self: *Output, path: []const u8, value: anytype) !void {
         var buffer: std.Io.Writer.Allocating = .init(self.arena);
         try std.json.Stringify.value(value, .{ .whitespace = .indent_2 }, &buffer.writer);
         try buffer.writer.writeByte('\n');
         try self.file(path, buffer.written());
+    }
+
+    fn checkInventory(self: *const Output) !void {
+        if (self.verified != fixture_sha256.len) return error.FixtureCountMismatch;
+        var root = try std.Io.Dir.cwd().openDir(self.io, "fixtures", .{ .iterate = true });
+        defer root.close(self.io);
+        var walker = try root.walk(self.arena);
+        defer walker.deinit();
+
+        var found: usize = 0;
+        while (try walker.next(self.io)) |entry| {
+            if (entry.kind == .directory) continue;
+            const rel = try std.fmt.allocPrint(self.arena, "fixtures/{s}", .{entry.path});
+            std.mem.replaceScalar(u8, rel, '\\', '/');
+            if (entry.kind != .file) {
+                std.debug.print("Unexpected non-regular fixture {s}\n", .{rel});
+                return error.UnexpectedFixtureKind;
+            }
+            const pinned = for (fixture_sha256) |item| {
+                if (std.mem.eql(u8, rel, item.path)) break true;
+            } else false;
+            if (!pinned) {
+                std.debug.print("Unexpected extra fixture {s}\n", .{rel});
+                return error.UnexpectedFixture;
+            }
+            found += 1;
+        }
+        if (found != fixture_sha256.len) return error.FixtureCountMismatch;
     }
 };
 
@@ -264,7 +294,7 @@ pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
     if (args.len > 2 or (args.len == 2 and !std.mem.eql(u8, args[1], "--check"))) return error.InvalidArgument;
-    const output: Output = .{ .io = init.io, .arena = arena, .check = args.len == 2 };
+    var output: Output = .{ .io = init.io, .arena = arena, .check = args.len == 2 };
 
     var pss: [3]Signs = undefined;
     for (&pss, PSS_SIGNS, 0..) |*signs, bits, id| {
@@ -303,4 +333,5 @@ pub fn main(init: std.process.Init) !void {
         try waveform(c, pss[c.nid2], bytes);
         try output.file(try std.mem.concat(arena, u8, &.{ dir, "samples.cf32" }), bytes);
     }
+    if (output.check) try output.checkInventory();
 }

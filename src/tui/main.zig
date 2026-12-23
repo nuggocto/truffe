@@ -132,12 +132,12 @@ pub fn main(init: std.process.Init) !u8 {
     const rest = args[@min(1, args.len)..];
     var buf: [4096]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(init.io, &buf);
+    if (rest.len == 1 and (eql(u8, rest[0], "-V") or eql(u8, rest[0], "--version"))) {
+        try stdout.interface.print("truffe-tui {s} ({s})\n", .{ nr.version, nr.spec_edition });
+        try stdout.interface.flush();
+        return 0;
+    }
     for (rest) |arg| {
-        if (eql(u8, arg, "-V") or eql(u8, arg, "--version")) {
-            try stdout.interface.print("truffe-tui {s} ({s})\n", .{ nr.version, nr.spec_edition });
-            try stdout.interface.flush();
-            return 0;
-        }
         if (eql(u8, arg, "-h") or eql(u8, arg, "--help")) {
             try stdout.interface.writeAll(help);
             try stdout.interface.flush();
@@ -163,6 +163,9 @@ test "options keep file truth separate from scenarios and snapshots separate fro
     try t.expectError(error.ConflictingInputs, Options.parse(&.{ "--scenario", "3", "--capture", "a" }));
     try t.expectError(error.ConflictingOutputs, Options.parse(&.{ "--once", "--snapshot-html", "b" }));
     try t.expectError(error.SnapshotRequired, Options.parse(&.{ "--tick", "4" }));
+    try t.expectError(error.InvalidScenario, Options.parse(&.{ "--scenario", "7", "--version" }));
+    try t.expectError(error.MissingOptionValue, Options.parse(&.{ "--capture", "--version", "--once" }));
+    try t.expectEqualStrings("-V", (try Options.parse(&.{ "--snapshot-html", "-V" })).snapshot.?);
     try t.expectEqual(.noise, (try Options.parse(&.{ "--scenario", "6", "--once" })).scenario.?);
 }
 
@@ -176,6 +179,10 @@ test "snapshot export refuses to overwrite existing files or symlink targets" {
     defer screen.deinit(t.allocator);
 
     try t.expectError(error.PathAlreadyExists, writeSnapshot(tmp.dir, io, "keep.cf32", &screen));
+    if (builtin.os.tag != .windows) {
+        try tmp.dir.symLink(io, "keep.cf32", "link.html", .{});
+        try t.expectError(error.PathAlreadyExists, writeSnapshot(tmp.dir, io, "link.html", &screen));
+    }
     const intact = try tmp.dir.readFileAlloc(io, "keep.cf32", t.allocator, .limited(64));
     defer t.allocator.free(intact);
     try t.expectEqualStrings("original", intact);

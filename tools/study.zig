@@ -117,7 +117,8 @@ pub fn heldOutNoise(study: *Study) !Noise {
 pub fn noise(study: *Study, first: u64, comptime n: usize) !Noise {
     var scores: [n]f64 = undefined;
     var alarms: usize = 0;
-    for (&scores, first..) |*score, seed| {
+    for (&scores, 0..) |*score, idx| {
+        const seed = first + @as(u64, idx);
         const result = try study.run(.{ .noise = .{ .seed = seed } });
         score.* = result.max_score;
         const report = try nr.compare.evaluate(.{ .schema_version = schema, .sample_count = study.samples.len, .expected = null }, .{
@@ -250,7 +251,8 @@ pub fn multipath(study: *Study, channel: Channel, snr: ?f64) !MultipathRow {
     var secondary: [cfos.len]f64 = undefined;
     var margins: [cfos.len]f64 = undefined;
     var s: usize = 0;
-    for (cfos, &primary, &known, 3000..) |hz, *pss, *sss, seed| {
+    for (cfos, &primary, &known, 0..) |hz, *pss, *sss, idx| {
+        const seed: u64 = 3000 + @as(u64, idx);
         const trial = try study.trial(seed, snr, hz, channel.taps);
         exact += (try nr.compare.evaluate(trial.truth, trial.detection)).matches;
         const report = try nr.compare.evaluateWithTolerance(trial.truth, trial.detection, delay);
