@@ -28,6 +28,7 @@ zig build eval:20ms -Doptimize=safe  # run the seeded 20 ms study
 zig build bench -Doptimize=fast      # profile the 20 ms detector
 zig build                  # build debug binary into zig-out/bin/truffe
 zig build run -- --help    # run CLI directly
+zig build convert -Doptimize=safe -- --help  # convert an SDR file
 zig build -Doptimize=safe  # safety-checked optimized build
 zig build -Doptimize=fast  # unchecked optimized build for benchmarks
 ```
@@ -51,6 +52,7 @@ mise run build             # debug build
 mise run build:safe        # safety-checked release build
 mise run build:fast        # unchecked release build for benchmarks
 mise run run -- --help     # run the truffe CLI with arguments
+mise run convert -- --help # convert an SDR file in safe mode
 mise run ci                # run fmt:check, check, test, and build:safe
 ```
 
@@ -648,23 +650,200 @@ tests compare generated samples including prefixes against the independent
 recordings within `1e-9` per component. They also cover missing and ambiguous
 evidence, negative signals, malformed files and report formats.
 
-### Real-capture notes
+## Real SDR recordings
 
-- **Accessible 15 kHz SCS SDR recording (`daniestevez/jupyter_notebooks`):**
-  [1876954_7680KSPS_srsRAN_Project_gnb_short.sigmf-meta](https://github.com/daniestevez/jupyter_notebooks/blob/master/5G/catkira/1876954_7680KSPS_srsRAN_Project_gnb_short.sigmf-meta)
-  and
-  [1876954_7680KSPS_srsRAN_Project_gnb_short.sigmf-data](https://raw.githubusercontent.com/daniestevez/jupyter_notebooks/master/5G/catkira/1876954_7680KSPS_srsRAN_Project_gnb_short.sigmf-data)
-  are directly downloadable (PlutoSDR + SDRangel, `ci32_le`, 1876.954 MHz,
-  7.68 MS/s, 15 kHz SCS). The accompanying post notes that this srsRAN gNB
-  recording may have been cabled rather than received over an antenna.
-- **Public over-the-air Zenodo SigMF datasets:** Published OTA datasets such as
-  COSMOS sb1 (`10.5281/zenodo.24614611`, bands n41/n77/n78), Universidad de
-  Murcia Vodafone (`10.5281/zenodo.15966589`, band n78), and Sni5Gect
-  (`10.5281/zenodo.15601773`, band n78) document real SDR captures, but target
-  mid-band TDD carriers (30 kHz SCS) rather than 15 kHz SCS.
+The unchanged detector found PCI 1007 twice in Golden Sniffer's 50 ms
+recording and PCI 1 on 14 occasions in Benjamin Menkuec's recording.
+Both exercise the FR1 15 kHz profile with real SDR samples. Neither source
+confirms outdoor antenna reception from a commercial tower. These runs
+establish repeatable synchronization on the published files. The propagation
+path and the identity of any network operator remain unverified.
 
-The CLI tests run only against the synthetic captures above and make no claim
-about detection on any external recording.
+### Conversion contract
+
+`zig build convert -Doptimize=safe -- INPUT OUTPUT_DIR --format FORMAT --rate-hz HZ`
+creates a new directory containing `samples.cf32` and `capture.json` and prints
+the manifest to stdout. There is no `truth.json`. The converter accepts regular
+files only and rejects symbolic links, partial pairs and non-finite samples.
+Each little-endian pair is I followed by Q. It scales signed `ci16_le` by
+2⁻¹⁵ and `ci32_le` by 2⁻³¹, and reads `cf32_le` at its original scale.
+
+- `--start-sample` (default 0) and `--max-samples` (default the remainder)
+  select a nonempty interval in complex **source** samples. A requested
+  length beyond EOF or output over 2,097,152 samples is an error.
+- `--sigmf-meta PATH` checks `global.core:datatype` and `global.core:sample_rate`
+  against the flags in up to 64 KiB of JSON. Annotations never enter the
+  detector. The converter uses the data file size for length.
+- `--shift-hz` is the SSB reference frequency minus the recording center.
+  For slice-relative index `n`, multiply by `exp(−j 2π shift_hz n / rate_hz)`.
+  The oscillator restarts at the computed phase every 64 KiB of input.
+  Zero shift skips mixing.
+- The rate must be `D × 7,680,000` Hz for integer `D` in 1..16. At D = 1
+  the converter skips filtering. Otherwise it applies a centered
+  Blackman-windowed sinc and keeps every Dth sample. Output length is
+  `ceil(length / D)`. Output index `k` corresponds to `start + k × D`.
+  See the [preprocessing decision](decisions/0005-real-capture-preprocessing.md)
+  for filter design and boundary handling.
+
+### Golden Sniffer
+
+The [sample file](https://github.com/5G-GoldenSniffer/5G-GoldenSniffer/blob/main/captures/iq_basic.sc16)
+has 4,608,000 bytes or 1,152,000 complex `ci16_le` samples.
+[example_basic.m](https://github.com/5G-GoldenSniffer/5G-GoldenSniffer/blob/main/examples/example_basic.m)
+sets a 1,980 MHz center, 20 MHz bandwidth, 23.04 MS/s and CSI-RS IDs of 1007.
+The [project](https://github.com/5G-GoldenSniffer/5G-GoldenSniffer) lists
+USRP B210, N310 and X310 receivers and describes 1,980 MHz FDD experiments.
+The [paper](https://github.com/5G-GoldenSniffer/5G-GoldenSniffer/blob/main/docs/assets/golden-sniffer.pdf)
+reports an X310 for IQ acquisition. The example gives no file-specific
+receiver model or NR band number. The center falls in the overlapping
+n2 and n25 downlink ranges in [TS 38.104, Table 5.2-1](https://www.etsi.org/deliver/etsi_TS/138100_138199/138104/18.05.00_60/ts_138104v180500p.pdf#page=37).
+The repository carries an [MIT license](https://github.com/5G-GoldenSniffer/5G-GoldenSniffer/blob/main/LICENSE).
+
+We selected a 1,972.950 MHz SSB reference (−7,050,000 Hz shift) and
+decimated by three. The 67-tap filter has a 2.82 MHz cutoff, unity DC
+gain and 33 source samples of lookahead. `inspect` reported 384,000 samples,
+energy 25.29374516465076 and peak magnitude 0.09320135955685448.
+
+Both rows have status `candidate_pci`, PCI 1007, `N_ID_2 = 2`,
+`N_ID_1 = 335` and coarse CFO +2,500 Hz. In both tables, starts are
+zero-based useful PSS indices in time order. CFO and scores retain the
+CSV precision. Margins divide each score by its runner-up and round to
+two decimal places.
+
+| Start | Source start | CFO Hz | PSS | PSS second | PSS × | SSS | SSS second | SSS × |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 79113 | 237339 | 1634.9861232134776 | 0.630464154776476 | 0.00035126716182133346 | 1794.83 | 0.9852269285045636 | 0.023234069115046985 | 42.40 |
+| 232713 | 698139 | 1635.6732719144693 | 0.9542673077548164 | 0.0010658581242053 | 895.30 | 0.9700931548282092 | 0.02244893764715531 | 43.21 |
+
+The starts differ by 153,600 samples (20 ms). Refined CFOs differ by
+less than 0.7 Hz despite the change in PSS score. The detector received
+neither the CSI-RS IDs nor a predicted burst time.
+
+### Menkuec / Estévez
+
+Benjamin Menkuec (catkira) recorded a 5 MHz srsRAN Project gNB.
+[Daniel Estévez's analysis](https://destevez.net/2023/08/demodulation-of-the-5g-nr-downlink/)
+leaves open a cabled setup. The [trimmed data and metadata](https://github.com/daniestevez/jupyter_notebooks/tree/master/5G/catkira)
+identify a PlutoSDR with SDRangel, one `ci32_le` channel centered at
+1,876.954 MHz (band n3 downlink), recorded 2023-07-20. We used the
+metadata rate of 7.68 MS/s, consistent with the filename and frame
+spacing. The article says 7.86 MS/s. The [repository license notes](https://github.com/daniestevez/jupyter_notebooks#license)
+give CC BY 4.0 for data where possible and reserve third-party rights.
+The metadata gives no separate license for this file.
+
+The 8,802,176-byte file contains 1,100,272 samples (143.26 ms).
+`core:length` still says 4,210,688. The data SHA-512 below matches
+`global.core:sha512`. We applied no frequency shift or decimation.
+`inspect` reported energy 0.049497441465064185 and peak magnitude
+0.003744424622401866.
+
+The full search retained eight candidates, all PCI 1. To count repetitions
+beyond that cap we searched consecutive 153,600-sample slices. Each complete
+slice yielded two candidates. The last 25,072 samples yielded none.
+All 14 rows have status `candidate_pci`, PCI 1, `N_ID_2 = 1`,
+`N_ID_1 = 0` and coarse CFO 0 Hz. Full rank gives the order in the full
+report. A dash marks an occasion found only in the slice reports.
+
+| Slice start | Local start | Absolute start | Full rank | CFO Hz | PSS | PSS × | SSS | SSS × |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 70437 | 70437 | 1 | 23.01782398446877 | 0.9964847881103376 | 4264.70 | 0.9966870729036762 | 51.32 |
+| 0 | 147237 | 147237 | 8 | -0.8321532554714355 | 0.9925993636075365 | 4532.38 | 0.9933554528378948 | 51.11 |
+| 153600 | 70437 | 224037 | – | -13.860792483683413 | 0.9656416776333148 | 2002.83 | 0.9661864615706066 | 47.33 |
+| 153600 | 147236 | 300836 | – | 11.591145844853688 | 0.972367576463861 | 1678.96 | 0.9732104249388823 | 48.98 |
+| 307200 | 70436 | 377636 | 3 | 6.911359073361208 | 0.9958945977944507 | 3127.99 | 0.9960643990232468 | 51.78 |
+| 307200 | 147236 | 454436 | 6 | -7.181557596604653 | 0.9944812828677915 | 4381.52 | 0.9945862585401677 | 50.61 |
+| 460800 | 70436 | 531236 | – | 25.993328114592984 | 0.9687928230050653 | 2030.63 | 0.9682589405560154 | 48.90 |
+| 460800 | 147235 | 608035 | – | 29.117680175877975 | 0.9706604766109572 | 1998.58 | 0.9708515814330884 | 50.10 |
+| 614400 | 70435 | 684835 | 5 | -20.889795210738303 | 0.9952083115592858 | 3870.99 | 0.9954660012387243 | 50.25 |
+| 614400 | 147235 | 761635 | 4 | 30.352296273448804 | 0.9955872838379396 | 4653.99 | 0.9954929855989945 | 51.10 |
+| 768000 | 70435 | 838435 | – | -10.412088709743195 | 0.9715504579383996 | 2774.83 | 0.9709543573503128 | 50.21 |
+| 768000 | 147234 | 915234 | – | 5.4905665247034605 | 0.9675885784779166 | 2061.34 | 0.9677278826931894 | 49.12 |
+| 921600 | 70434 | 992034 | 7 | 30.299503979540805 | 0.994289048463396 | 3900.13 | 0.9943468129752812 | 51.16 |
+| 921600 | 147234 | 1068834 | 2 | 2.6471769689145415 | 0.9959252366020551 | 4434.94 | 0.9965332944206213 | 50.99 |
+
+Every absolute start equals the corresponding SigMF PSS annotation start
+plus 36 samples of prefix. Thirteen nominal 10 ms intervals span 998,400
+samples. The measured span is 1,068,834 − 70,437 = 998,397, a drift of
+−3 samples over 130 ms. This is consistent with relative clock error,
+though integer peak positions alone cannot establish its cause.
+Both 10 ms and 20 ms are allowed by the
+[`ssb-PeriodicityServingCell` field in TS 38.331](https://www.etsi.org/deliver/etsi_ts/138300_138399/138331/18.06.00_60/ts_138331v180600p.pdf#page=1103).
+Truffe infers the spacing from detections and does no RRC decoding.
+
+### Reproduce the measurements
+
+Run this Bash block from the repository root with Zig 0.17.1, curl and
+GNU coreutils. The measurements used x86_64 Linux in `safe` mode.
+The checksums pin the exact upstream bytes. The subshell removes the
+downloads and converted files on exit.
+
+```bash
+(
+set -eu
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+raw=https://raw.githubusercontent.com
+gold=$raw/5G-GoldenSniffer/5G-GoldenSniffer/main/captures
+catkira=$raw/daniestevez/jupyter_notebooks/master/5G/catkira
+base=1876954_7680KSPS_srsRAN_Project_gnb_short
+curl -fsSL "$gold/iq_basic.sc16" -o "$work/iq_basic.sc16"
+for ext in sigmf-data sigmf-meta; do
+  curl -fsSL "$catkira/$base.$ext" -o "$work/$base.$ext"
+done
+(
+  cd "$work"
+  sha256sum -c <<EOF
+dcb59857439c4f67421180d699fbb7c68278ad6eb6a16d51c33304a417672fb1  iq_basic.sc16
+3160dc7e5836dac6fffc80e5e08794f0a0d0c4b037b8fe09eee8b88ee492c556  $base.sigmf-data
+6be9bbfe338a1ed01179fb6ac4b908d77da267ed5bee8f15ad529c1dad119e87  $base.sigmf-meta
+EOF
+  sha512sum -c <<EOF
+1f8723a624543f83c4ca7807b46385348f6a66235d53c10233565915c63369caffffdad3f425808ac01a52f38263237cbe9b1570b83c1ec9fbe976a32173ed28  iq_basic.sc16
+0bcd162b7fbcdd14b97088518cc682a26777e71a943cd7363dc917ab33b2900a91dc16ca04b0a8247468136aee28db475f1d03333bf36f47296b2264d565d869  $base.sigmf-data
+709f3b90775c51ff454717b5b6526a9399a4f6b0a7cf9192a7e1656b68f56a688f1226cb9801a5b108ce4ca0da62a16fb088254b3a4cadfc85fb0c05eca1f4f7  $base.sigmf-meta
+EOF
+)
+zig build -Doptimize=safe
+measure_capture() {
+  echo "$1"
+  zig-out/bin/truffe inspect "$work/$1/capture.json" > "$work/$1.inspect"
+  zig-out/bin/truffe detect "$work/$1/capture.json" --format csv > "$work/$1.csv"
+  cat "$work/$1.inspect" "$work/$1.csv"
+}
+convert_sigmf() {
+  name=$1
+  shift
+  zig build convert -Doptimize=safe -- "$work/$base.sigmf-data" "$work/$name" \
+    --format ci32_le --rate-hz 7680000 --sigmf-meta "$work/$base.sigmf-meta" "$@" > /dev/null
+  measure_capture "$name"
+}
+zig build convert -Doptimize=safe -- "$work/iq_basic.sc16" "$work/golden" \
+  --format ci16_le --rate-hz 23040000 --shift-hz -7050000 > /dev/null
+measure_capture golden
+convert_sigmf full
+for ((start=0; start<1100272; start+=153600)); do
+  count=$((1100272 - start))
+  if ((count > 153600)); then count=153600; fi
+  convert_sigmf "$start" --start-sample "$start" --max-samples "$count"
+done
+)
+```
+
+### Synthetic checks for receiver limits
+
+The [offline tests](../tests/real_world_test.zig) exercise effects absent
+from the seeded studies. These are outcomes for the specified waveforms
+and seeds. They do not attribute any particular impairment to either file.
+
+| Effect | Input and observed behavior |
+| --- | --- |
+| Separated cells | PCI 127 and 302 both survive 2,192 samples apart at equal power or with the second 10 dB weaker. At equal power both survive 512 samples apart. Nine non-overlapping blocks return eight peaks. |
+| Collisions | At equal power, 127 + 128 gives ambiguous PSS and 127 + 301 gives ambiguous SSS. A 6 dB lead recovers 127. Inverting 301 at equal power cancels the shared PSS. |
+| Repetition | With +3 dB AWGN (seed 51001) and +3,750 Hz CFO, PCI 127 repeats at 36 and 153,636. |
+| LO leakage | Pure DC of 100 scores below 0.03. Real DC at 1× useful PSS RMS biases CFO positive, 2× leaves only PSS and 5× hides both. |
+| Clock drift | At 1.000020 TX samples per RX sample the spacing falls to 153,597. Within one block +1,000 ppm preserves PCI 127 and +3,000 ppm leaves only PSS. |
+| CFO beyond the grid | At +15 kHz, refinement from +7.5 kHz recovers PCI 127 within 1 Hz. At +18 kHz no peak passes. |
+| Adjacent traffic | QPSK on all 272 bins outside −120..119 (seed 51002) adds power to the PSS denominator. At +6 dB relative to useful PSS power PCI 127 survives. At +8 dB no peak passes. |
 
 ## Module layout
 
@@ -681,6 +860,9 @@ about detection on any external recording.
 | `tools/generate_independent_fixtures.zig` | Independent reference vectors, carrier sums and byte checks |
 | `tools/evaluate_study.zig` | Seeded noise, SNR, CFO and multipath measurements |
 | `tools/bench.zig` | Deterministic capture profiling, CPU timing and direct parity checks |
+| `tools/convert_capture.zig` | Raw IQ conversion, SigMF checks, mixing and centered decimation |
+| `tests/real_world_test.zig` | Synthetic interference, repetition, oscillator and clock errors |
+| `tests/sdr.zig` | Shared test receiver and fractional-time SSB synthesis |
 | `tests/cli_test.zig` | Integration tests against the built CLI |
 | `build.zig`, `build.zig.zon` | Package inputs, executable, compile checks and test graph |
 

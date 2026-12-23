@@ -32,6 +32,10 @@ run = "zig build -Doptimize=fast"
 description = "Run the truffe CLI (pass args after --)"
 run = "zig build run --"
 
+[tasks.convert]
+description = "Convert raw SDR samples to a Truffe capture"
+run = "zig build convert -Doptimize=safe --"
+
 [tasks.ci]
 description = "Run the full CI verification suite locally"
 depends = ["fmt:check", "check", "test", "build:safe"]

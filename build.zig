@@ -47,6 +47,32 @@ pub fn build(b: *std.Build) void {
     check_step.dependOn(&mod_tests.step);
     check_step.dependOn(&exe_tests.step);
 
+    const convert_mod = b.createModule(.{
+        .root_source_file = b.path("tools/convert_capture.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "truffe", .module = truffe_mod }},
+    });
+    convert_mod.addAnonymousImport("sdr", .{
+        .root_source_file = b.path("tests/sdr.zig"),
+        .imports = &.{.{ .name = "truffe", .module = truffe_mod }},
+    });
+    const converter = b.addExecutable(.{ .name = "convert_capture", .root_module = convert_mod });
+    check_step.dependOn(&converter.step);
+    const convert = b.addRunArtifact(converter);
+    convert.addPassthruArgs();
+    b.step("convert", "Convert raw SDR samples to a Truffe capture").dependOn(&convert.step);
+
+    const convert_tests = b.addTest(.{ .root_module = convert_mod });
+    const real_world_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("tests/real_world_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "truffe", .module = truffe_mod }},
+    }) });
+    check_step.dependOn(&convert_tests.step);
+    check_step.dependOn(&real_world_tests.step);
+
     const study = b.addExecutable(.{
         .name = "evaluate_study",
         .root_module = b.createModule(.{
@@ -123,4 +149,6 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_cli_tests.step);
     test_step.dependOn(&run_mod_tests.step);
     test_step.dependOn(&run_exe_tests.step);
+    test_step.dependOn(&b.addRunArtifact(convert_tests).step);
+    test_step.dependOn(&b.addRunArtifact(real_world_tests).step);
 }
