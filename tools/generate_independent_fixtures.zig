@@ -262,7 +262,6 @@ const Output = struct {
     }
 
     fn checkInventory(self: *const Output) !void {
-        if (self.verified != fixture_sha256.len) return error.FixtureCountMismatch;
         var root = try std.Io.Dir.cwd().openDir(self.io, "fixtures", .{ .iterate = true });
         defer root.close(self.io);
         var walker = try root.walk(self.arena);
@@ -295,6 +294,7 @@ pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(arena);
     if (args.len > 2 or (args.len == 2 and !std.mem.eql(u8, args[1], "--check"))) return error.InvalidArgument;
     var output: Output = .{ .io = init.io, .arena = arena, .check = args.len == 2 };
+    if (output.check) try output.checkInventory();
 
     var pss: [3]Signs = undefined;
     for (&pss, PSS_SIGNS, 0..) |*signs, bits, id| {
@@ -333,5 +333,5 @@ pub fn main(init: std.process.Init) !void {
         try waveform(c, pss[c.nid2], bytes);
         try output.file(try std.mem.concat(arena, u8, &.{ dir, "samples.cf32" }), bytes);
     }
-    if (output.check) try output.checkInventory();
+    if (output.check and output.verified != fixture_sha256.len) return error.FixtureCountMismatch;
 }
