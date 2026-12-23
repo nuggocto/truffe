@@ -27,11 +27,21 @@ phase left by starting the correction at the window boundary.
 
 Freeze the PSS and SSS minimum scores at 0.15 and both identity ratios at
 2.0 for 5 ms captures. Keep the energy gates at 1e-12 and 5.12e-10.
-The calibration check uses noise seeds 1000 through 1019. Its largest
-pre-threshold PSS score was 0.030272. This checks the PSS noise floor
-only. Noise alone cannot establish the SSS margin or prove a false-alarm
-rate of zero. Keep the held-out noise, burst and multipath trials separate
-and leave the gates unchanged when measuring them. A longer search needs
-its own calibration because it tests more offsets.
+Calibration uses disjoint 5 ms sets before held-out evaluation:
+- Noise-only seeds 1000–1019 (20 captures): maximum pre-threshold PSS score
+  0.030272, zero false alarms.
+- PSS-only + AWGN seeds 1100–1120 (+3 dB, 21 captures): exercises SSS on pure
+  in-band noise; maximum SSS score 0.0670, maximum SSS margin 1.69, zero
+  invented PCIs.
+- Positive complete-SSB seeds 1140–1181 (−6 and −4 dB, 42 captures): minimum
+  PSS score 0.1554 at −6 dB (0.2533 at −4 dB), minimum SSS score 0.4159,
+  minimum SSS margin 6.89, 42/42 PCI hits with zero wrong PCIs.
+
+Freezing both score gates at 0.15 and margins at 2.0 keeps more than 2×
+headroom above both calibration noise maxima (and the 0.0692 pre-CP sidelobe)
+while capturing the −6 dB operating point. Held-out noise (2000–2029),
+held-out SSB sweeps (2100–2288) and multipath trials (3000–3006) stay
+strictly disjoint and run with the frozen gates unchanged. A longer search
+needs its own calibration because it tests more offsets.
 
 See the [measured results and seed ranges](../book.md#seeded-5-ms-study).

@@ -25,6 +25,7 @@ pub const Impairments = struct {
             if (!std.math.isFinite(snr)) return error.InvalidSnr;
             // Reference the clean useful PSS so padding and channel delays don't change the noise floor.
             const power = gain.magSq() * beta_pss * beta_pss * nr.pss_len / (profile.fft_size * profile.fft_size);
+            if (!std.math.isFinite(power) or power <= 0) return error.InvalidSnr;
             const sigma = @sqrt(power * std.math.pow(f64, 10, -snr / 10) / 2);
             if (!std.math.isFinite(sigma)) return error.InvalidSnr;
             addNoise(samples, sigma, self.seed);
@@ -282,6 +283,10 @@ test "invalid noise, channel and frequency values are rejected" {
     try std.testing.expectError(error.InvalidCfo, generate(.{ .pss = burst }, &samples));
     burst.impairments = .{ .snr_db = std.math.inf(f64) };
     try std.testing.expectError(error.InvalidSnr, generate(.{ .pss = burst }, &samples));
+    burst.gain = .{};
+    burst.impairments = .{ .snr_db = 0 };
+    try std.testing.expectError(error.InvalidSnr, generate(.{ .pss = burst }, &samples));
+    burst.gain = .{ .re = 1 };
     for ([_]f64{ 0, std.math.inf(f64), std.math.nan(f64) }) |im| {
         burst.impairments = .{ .taps = &.{.{ .delay = 0, .gain = .{ .im = im } }} };
         try std.testing.expectError(error.InvalidTaps, generate(.{ .pss = burst }, &samples));

@@ -22,7 +22,14 @@ const Study = struct {
         return detector.search(self.samples, self.templates, self.scratch, &self.candidates);
     }
 
-    fn trial(self: *Study, seed: u64, snr: ?f64, cfo: f64, taps: []const gen.Tap) !Trial {
+    fn trialKind(
+        self: *Study,
+        seed: u64,
+        snr: ?f64,
+        cfo: f64,
+        taps: []const gen.Tap,
+        kind: enum { pss, ssb },
+    ) !Trial {
         var prng = std.Random.DefaultPrng.init(seed + 10_000);
         const rng = prng.random();
         const pci = rng.uintLessThan(u16, nr.pci_count);
@@ -33,18 +40,26 @@ const Study = struct {
             .n_id_2 = @intCast(pci % 3),
             .impairments = .{ .seed = seed, .snr_db = snr, .cfo_hz = cfo, .taps = taps },
         };
-        const result = try self.run(.{ .ssb = burst });
+        const waveform: gen.Waveform = switch (kind) {
+            .pss => .{ .pss = burst },
+            .ssb => .{ .ssb = burst },
+        };
+        const result = try self.run(waveform);
         return .{
             .max_score = result.max_score,
             .truth = .{ .schema_version = schema, .sample_count = count, .expected = .{
                 .sample_index = burst.pss_useful_start,
-                .n_id_1 = burst.n_id_1,
+                .n_id_1 = if (kind == .ssb) burst.n_id_1 else null,
                 .n_id_2 = burst.n_id_2,
-                .pci = pci,
+                .pci = if (kind == .ssb) pci else null,
                 .cfo_hz = cfo,
             } },
             .detection = .{ .schema_version = schema, .sample_count = count, .candidates = result.candidates },
         };
+    }
+
+    fn trial(self: *Study, seed: u64, snr: ?f64, cfo: f64, taps: []const gen.Tap) !Trial {
+        return self.trialKind(seed, snr, cfo, taps, .ssb);
     }
 };
 
@@ -79,6 +94,78 @@ fn noiseStudy(study: *Study, w: *Writer, first: u64, comptime n: usize) !void {
     });
     try w.flush();
     if (alarms != 0) return error.NoiseFalseAlarm;
+}
+
+fn calibrationSssStudy(study: *Study, w: *Writer) !void {
+    const n = cfos.len * repeats;
+
+    // PSS-only bursts with AWGN exercise the SSS detector on pure noise in the SSS symbol.
+    var pss_only_scores: [n]f64 = undefined;
+    var pss_only_margins: [n]f64 = undefined;
+    var pss_only_hits: usize = 0;
+    var invented_pci: usize = 0;
+    var seed: u64 = 1100;
+    var idx: usize = 0;
+    for (cfos) |hz| {
+        for (0..repeats) |_| {
+            const t = try study.trialKind(seed, 3, hz, &.{}, .pss);
+            seed += 1;
+            const rep = try nr.compare.evaluateWithTolerance(t.truth, t.detection, 2);
+            pss_only_hits += rep.matches;
+            invented_pci += rep.false_alarms;
+            if (t.detection.candidates.len != 1) return error.UnexpectedCandidateCount;
+            const c = t.detection.candidates[0];
+            const sss_start = c.sample_index + nr.Profile.fr1_15khz_case_a.sssUsefulOffsetSamples();
+            const raw = detector.scoreSss(study.samples[sss_start..][0..512], c.n_id_2, c.cfo_hz) orelse return error.MissingSss;
+            pss_only_scores[idx] = raw.best.score;
+            pss_only_margins[idx] = raw.best.score / raw.second.score;
+            idx += 1;
+        }
+    }
+    const med_noise_sss = median(&pss_only_scores);
+    const med_noise_margin = median(&pss_only_margins);
+    try w.print("cal pss_only seeds 1100..{d} snr=3 hits={d}/{d} invented_pci={d} sss_noise med/max {d:.4}/{d:.4} margin med/max {d:.2}/{d:.2}\n", .{
+        seed - 1, pss_only_hits, n, invented_pci, med_noise_sss, pss_only_scores[n - 1], med_noise_margin, pss_only_margins[n - 1],
+    });
+    if (invented_pci != 0) return error.CalibrationInventedPci;
+
+    // Positive calibration SSBs at -6 and -4 dB verify PSS and SSS margins separately from held-out seeds.
+    seed = 1140;
+    for ([_]f64{ -6, -4 }) |snr| {
+        var pss_scores: [n]f64 = undefined;
+        var sss_scores: [n]f64 = undefined;
+        var sss_margins: [n]f64 = undefined;
+        var hits: usize = 0;
+        var wrong: usize = 0;
+        var scored: usize = 0;
+        idx = 0;
+        for (cfos) |hz| {
+            for (0..repeats) |_| {
+                const t = try study.trial(seed, snr, hz, &.{});
+                seed += 1;
+                const rep = try nr.compare.evaluateWithTolerance(t.truth, t.detection, 2);
+                hits += rep.matches;
+                wrong += rep.wrong_pci;
+                pss_scores[idx] = t.max_score;
+                idx += 1;
+                if (t.detection.candidates.len == 1) {
+                    const c = t.detection.candidates[0];
+                    if (c.sss_score) |score| {
+                        sss_scores[scored] = score;
+                        sss_margins[scored] = score / c.competing_nid1_score.?;
+                        scored += 1;
+                    }
+                }
+            }
+        }
+        const med_pss = median(&pss_scores);
+        const med_sss = median(sss_scores[0..scored]);
+        const med_margin = median(sss_margins[0..scored]);
+        try w.print("cal ssb seeds {d}..{d} snr={d} hits={d}/{d} wrong={d} pss min/med {d:.4}/{d:.4} sss min/med {d:.4}/{d:.4} sss_margin min/med {d:.2}/{d:.2}\n", .{
+            seed - n, seed - 1, snr, hits, n, wrong, pss_scores[0], med_pss, sss_scores[0], med_sss, sss_margins[0], med_margin,
+        });
+    }
+    try w.flush();
 }
 
 const Errors = struct {
@@ -247,6 +334,7 @@ pub fn main(init: std.process.Init) !void {
     });
     try w.flush();
     try noiseStudy(&study, w, 1000, 20);
+    try calibrationSssStudy(&study, w);
     try noiseStudy(&study, w, 2000, 30);
     try sweep(&study, w);
     try multipath(&study, w);

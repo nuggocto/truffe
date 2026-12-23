@@ -472,6 +472,7 @@ test "help flags, invalid options and leading dashes never create output directo
         &.{ "inspect", "bad", "--snr-db", "5" },
     }) |args| _ = try cli.run(args, 2);
     try cli.fails(&.{ "generate", "bad", "--n-id-2", "3" }, "InvalidCellId");
+    try cli.fails(&.{ "generate", "bad", "--kind", "ssb", "--gain-re", "0", "--gain-im", "0", "--snr-db", "0" }, "InvalidSnr");
     try cli.fails(&.{ "generate", "bad", "--kind", "noise", "--noise-rms", "0" }, "InvalidNoiseRms");
     try cli.fails(&.{ "generate", "bad", "--tap", "3:0,0" }, "InvalidTaps");
     try cli.fails(&.{ "generate", "bad", "--kind", "ssb", "--n-id-1", "336" }, "InvalidCellId");

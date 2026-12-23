@@ -146,9 +146,10 @@ including gain, PSS boost and prefixes. It then applies these operations in orde
 2. `--cfo-hz f` multiplies sample `i` by `exp(+j 2π f i / 7680000)` from the
    start of the capture. The default is zero.
 3. `--snr-db S` adds circular complex white Gaussian noise to every sample.
-   Omitting it leaves the burst noiseless. With gain `g` and PSS scale `β`,
+   Omitting it leaves the burst noiseless. With nonzero gain `g` and PSS scale `β`,
    clean mean power over the 512 useful PSS samples is
-   `P_pss = |g|² β² 127 / 512²`. Define `S = 10 log10(P_pss / P_noise)`.
+   `P_pss = |g|² β² 127 / 512²` (zero gain is rejected when `--snr-db` is set).
+   Define `S = 10 log10(P_pss / P_noise)`.
    Each I and Q component has standard deviation
    `sqrt(P_pss × 10^(−S/10) / 2)`. Neither padding nor fading changes the
    reference. PSS subcarrier Es/N0 in dB is `S + 10 log10(512/127)`, about
@@ -317,19 +318,39 @@ directly from generator to detector. CLI tests cover conversion to and from
 `cf32_le` separately. The runner reuses its template bank and scratch space.
 All runs use the same frozen thresholds.
 
-### Noise calibration and held-out noise
+### Calibration and held-out noise
 
-Each observation is the maximum normalized PSS score over 37,889 complete
-windows and 21 hypotheses per window, before the score threshold. The noise
-has unit complex RMS. The two sets use disjoint seeds.
+Calibration uses seeds `1000–1181` across three disjoint 5 ms sets before
+evaluating the held-out sets (`2000–2029`, `2100–2288`, `3000–3006`).
+
+Noise-only captures report the maximum normalized PSS score over 37,889
+complete windows and 21 hypotheses per window, before the score threshold,
+at unit complex RMS:
 
 | Set | Inclusive seeds | Captures | Minimum | Median | Maximum | False alarms/capture |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Calibration check | 1000–1019 | 20 | 0.022008 | 0.024917 | 0.030272 | 0.0000 |
-| Held out | 2000–2029 | 30 | 0.021648 | 0.025890 | 0.032209 | 0.0000 |
+| Calibration noise | 1000–1019 | 20 | 0.022008 | 0.024917 | 0.030272 | 0.0000 |
+| Held-out noise | 2000–2029 | 30 | 0.021648 | 0.025890 | 0.032209 | 0.0000 |
 
-No noise peak reached 0.15. Thirty held-out captures give limited evidence
-about rare false alarms. These observations apply to the 5 ms search length.
+Calibration also measures SSS on pure noise (PSS-only bursts at +3 dB SNR,
+where PSS triggers reliably and the SSS symbol contains only AWGN) and on
+positive complete SSBs near the operating cliff (−6 and −4 dB, 3 trials per
+CFO across all 7 CFOs):
+
+| Calibration set | Inclusive seeds | SNR dB | Hits | Wrong / invented | PSS min / med | SSS min or med / max | SSS margin min or med / max |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| PSS-only (noise in SSS) | 1100–1120 | 3 | 21/21 | 0 invented | - | med 0.0462 / max 0.0670 | med 1.16 / max 1.69 |
+| Complete SSB | 1140–1160 | -6 | 21/21 | 0 wrong | 0.1554 / 0.2078 | min 0.4159 / med 0.5196 | min 6.89 / med 12.55 |
+| Complete SSB | 1161–1181 | -4 | 21/21 | 0 wrong | 0.2533 / 0.2893 | min 0.5328 / med 0.6137 | min 11.64 / med 14.99 |
+
+On calibration data, PSS noise peaked at 0.030272 while −6 dB SSBs dipped to
+0.1554, and SSS noise peaked at 0.0670 (max margin 1.69) while −6 dB SSBs
+stayed above 0.4159 (min margin 6.89). Freezing both score gates at 0.15 and
+both margins at 2.0 leaves more than 2× headroom above both noise maxima
+(and above the 0.0692 clean pre-CP sidelobe) while recovering 21/21 −6 dB
+calibration captures with zero invented PCIs. Thirty held-out noise captures
+give limited evidence about rare false alarms; these frozen gates apply to
+the 5 ms search length.
 
 ### Held-out complete SSBs
 
