@@ -47,6 +47,7 @@ pub fn run(init: std.process.Init, rx: *Receiver, m: *Model, auto: bool) !void {
     };
     var input: [4096]u8 = undefined;
     var used: usize = 0;
+    var esc_deadline: ?i64 = null;
     var next = now(io) + 100;
     while (true) {
         var view: View = .{ .palette = Palette.init(m.scheme, rgb, mono) };
@@ -54,7 +55,10 @@ pub fn run(init: std.process.Init, rx: *Receiver, m: *Model, auto: bool) !void {
             view.draw(vx.window(), m);
             try vx.render(w);
         }
-        const delay: i32 = if (m.motion and !m.paused) @intCast(@max(0, next - now(io))) else -1;
+        const current = now(io);
+        var wake: ?i64 = if (m.motion and !m.paused) next else null;
+        if (esc_deadline) |esc| wake = if (wake) |t| @min(t, esc) else esc;
+        const delay: i32 = if (wake) |t| @intCast(@max(0, t - current)) else -1;
         _ = try posix.poll(&fds, delay);
         if (fds[1].revents != 0) {
             var info: linux.signalfd_siginfo = undefined;
@@ -100,8 +104,17 @@ pub fn run(init: std.process.Init, rx: *Receiver, m: *Model, auto: bool) !void {
             std.mem.copyForwards(u8, &input, input[offset..used]);
             used -= offset;
             if (used == input.len) used = 0;
+            esc_deadline = if (used > 0) (esc_deadline orelse now(io) + 50) else null;
         }
         const time = now(io);
+        if (esc_deadline) |esc| {
+            if (time >= esc) {
+                // Drop stalled incomplete escape sequences so subsequent keys stay responsive.
+                if (std.mem.findScalar(u8, input[0..used], 3) != null) return;
+                used = 0;
+                esc_deadline = null;
+            }
+        }
         if (time >= next) {
             m.advance();
             next = time + 100;

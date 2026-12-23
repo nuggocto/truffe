@@ -22,7 +22,7 @@ const help =
     \\
     \\Linux controls: 1–6 or arrows select a capture, Space pauses, Enter skips,
     \\r replays, g reveals truth, m toggles motion, t switches theme, q quits.
-    \\--once prints a report. HTML defaults to the final result at 110 × 32.
+    \\--once prints a report. --snapshot-html writes a new file at 110 × 32 by default.
     \\
 ;
 
@@ -88,6 +88,17 @@ const Options = struct {
     }
 };
 
+fn writeSnapshot(dir: std.Io.Dir, io: std.Io, path: []const u8, screen: *const vaxis.Screen) !void {
+    // Exclusive creation prevents overwriting an input capture, manifest, or symlink target.
+    const file = try dir.createFile(io, path, .{ .exclusive = true });
+    errdefer dir.deleteFile(io, path) catch {};
+    defer file.close(io);
+    var buf: [16384]u8 = undefined;
+    var writer = file.writer(io, &buf);
+    try html.write(&writer.interface, screen);
+    try writer.interface.flush();
+}
+
 fn run(init: std.process.Init, o: Options, stdout: *std.Io.Writer) !void {
     const arena = init.arena.allocator();
     const io = init.io;
@@ -109,12 +120,7 @@ fn run(init: std.process.Init, o: Options, stdout: *std.Io.Writer) !void {
         var screen = try vaxis.Screen.init(arena, .{ .cols = o.cols, .rows = o.rows, .x_pixel = 0, .y_pixel = 0 });
         var view: View = .{ .palette = Palette.init(m.scheme, true, false), .snapshot = true };
         view.draw(View.window(&screen), &m);
-        const file = try std.Io.Dir.cwd().createFile(io, path, .{});
-        defer file.close(io);
-        var buf: [16384]u8 = undefined;
-        var writer = file.writer(io, &buf);
-        try html.write(&writer.interface, &screen);
-        return writer.interface.flush();
+        return writeSnapshot(std.Io.Dir.cwd(), io, path, &screen);
     }
     if (builtin.os.tag == .linux) return @import("terminal.zig").run(init, rx, &m, o.theme == .auto);
     return error.UnsupportedPlatform;
@@ -152,6 +158,24 @@ test "options keep file truth separate from scenarios and snapshots separate fro
     try t.expectError(error.ConflictingOutputs, Options.parse(&.{ "--once", "--snapshot-html", "b" }));
     try t.expectError(error.SnapshotRequired, Options.parse(&.{ "--tick", "4" }));
     try t.expectEqual(.noise, (try Options.parse(&.{ "--scenario", "6", "--once" })).scenario.?);
+}
+
+test "snapshot export refuses to overwrite existing files or symlink targets" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = t.io;
+    try tmp.dir.writeFile(io, .{ .sub_path = "keep.cf32", .data = "original" });
+    var screen = try vaxis.Screen.init(t.allocator, .{ .cols = 1, .rows = 1, .x_pixel = 0, .y_pixel = 0 });
+    defer screen.deinit(t.allocator);
+
+    try t.expectError(error.PathAlreadyExists, writeSnapshot(tmp.dir, io, "keep.cf32", &screen));
+    const intact = try tmp.dir.readFileAlloc(io, "keep.cf32", t.allocator, .limited(64));
+    defer t.allocator.free(intact);
+    try t.expectEqualStrings("original", intact);
+
+    try writeSnapshot(tmp.dir, io, "fresh.html", &screen);
+    try t.expectError(error.PathAlreadyExists, writeSnapshot(tmp.dir, io, "fresh.html", &screen));
 }
 
 test {

@@ -158,19 +158,25 @@ pub fn build(b: *std.Build) void {
 
     // Resolving a lazy package during configuration would fetch it even for headless steps.
     if (!enable_tui) {
-        for ([_]*std.Build.Step{ tui_step, demo_step }) |step| {
-            const forward = b.addRunFile(.zig_exe);
-            forward.addArgs(&.{ "build", step.name, "-Dtui=true", b.fmt("-Doptimize={t}", .{optimize}) });
-            if (!target.query.isNative()) {
-                const triple = target.query.zigTriple(b.graph.arena) catch @panic("out of memory");
-                forward.addArg(b.fmt("-Dtarget={s}", .{triple}));
-            }
-            if (step == demo_step) {
-                forward.addArg("--");
-                forward.addPassthruArgs();
-            }
-            step.dependOn(&forward.step);
-        }
+        const bin_name = if (target.result.os.tag == .windows) "truffe-tui.exe" else "truffe-tui";
+        const triple = if (!target.query.isNative())
+            target.query.zigTriple(b.graph.arena) catch @panic("out of memory")
+        else
+            null;
+
+        const tui_forward = b.addRunFile(.zig_exe);
+        tui_forward.addArgs(&.{ "build", "tui", "-Dtui=true", b.fmt("-Doptimize={t}", .{optimize}) });
+        if (triple) |t| tui_forward.addArg(b.fmt("-Dtarget={s}", .{t}));
+        tui_forward.addArg("--prefix");
+        const staged = tui_forward.addOutputDirectoryArg("tui-prefix");
+        tui_step.dependOn(&b.addInstallBinFile(staged.path(b, b.fmt("bin/{s}", .{bin_name})), bin_name).step);
+
+        const demo_forward = b.addRunFile(.zig_exe);
+        demo_forward.addArgs(&.{ "build", "demo", "-Dtui=true", b.fmt("-Doptimize={t}", .{optimize}) });
+        if (triple) |t| demo_forward.addArg(b.fmt("-Dtarget={s}", .{t}));
+        demo_forward.addArg("--");
+        demo_forward.addPassthruArgs();
+        demo_step.dependOn(&demo_forward.step);
         return;
     }
 

@@ -201,10 +201,15 @@ fn pss(self: *View, area: Window, m: *const Model) void {
         self.center(win, h + 2, "Searching complete 512-sample windows", p.text);
         return;
     }
-    for (e.candidates(), 1..) |c, i| {
+    // Draw weakest-to-strongest so a higher-ranked peak always wins a shared column.
+    const candidates = e.candidates();
+    var idx = candidates.len;
+    while (idx > 0) {
+        idx -= 1;
+        const c = candidates[idx];
         const bucket = c.sample_index * Trace.count / e.trace.windows;
         const x: u16 = @intCast(((bucket + 1) * chart.width - 1) / Trace.count);
-        self.pill(win, 6 + x, 0, self.fmt("{d}", .{i}), if (c.status == .ambiguous_pss) p.danger else p.peak);
+        self.pill(win, 6 + x, 0, self.fmt("{d}", .{idx + 1}), if (c.status == .ambiguous_pss) p.danger else p.peak);
     }
     if (e.best()) |c| {
         self.label(win, 1, h + 2, self.fmt("#1 @ {d}  ·  N_ID_2 {d}  ·  score {d:.4}", .{ c.sample_index, c.n_id_2, c.score }), p.text);
@@ -432,4 +437,32 @@ test "all layouts remove stale PCI and CFO evidence on noise, collision and repl
             try t.expect(!contains(&screen, "3750"));
         }
     }
+}
+
+test "stronger peak marker wins when two candidates share one scope column" {
+    const t = std.testing;
+    const rx = try @import("telemetry.zig").Receiver.create(t.allocator);
+    defer t.allocator.destroy(rx);
+    const samples = rx.samples[0..153_600];
+    @memset(samples, .{});
+    const block_len = 4 * 548;
+    var a: [block_len]nr.Complex = undefined;
+    var b: [block_len]nr.Complex = undefined;
+    try nr.generator.generate(.{ .ssb = .{ .pss_useful_start = 36, .n_id_2 = 1, .n_id_1 = 42, .gain = .{ .re = 1 } } }, &a);
+    try nr.generator.generate(.{ .ssb = .{ .pss_useful_start = 36, .n_id_2 = 2, .n_id_1 = 10, .gain = .{ .re = 1 }, .impairments = .{ .cfo_hz = 1250 } } }, &b);
+    for (samples[0..block_len], a) |*x, y| x.* = x.add(y);
+    for (samples[1024..][0..block_len], b) |*x, y| x.* = x.add(y);
+
+    var m: Model = .{ .evidence = rx.search(t.io, samples), .tick = 48 };
+    try t.expectEqual(2, m.evidence.count);
+    try t.expectEqual(36, m.evidence.peaks[0].sample_index);
+    try t.expectEqual(1060, m.evidence.peaks[1].sample_index);
+
+    var screen = try vaxis.Screen.init(t.allocator, .{ .cols = 110, .rows = 32, .x_pixel = 0, .y_pixel = 0 });
+    defer screen.deinit(t.allocator);
+    var view: View = .{ .palette = Palette.init(.dark, true, false) };
+    view.draw(window(&screen), &m);
+    // PSS card starts at x=33, inner border +1 -> 34, chart x_off=6 -> col 40, marker row y=2+1=3.
+    const marker = screen.buf[3 * 110 + 40].char.grapheme;
+    try t.expectEqualStrings("1", marker);
 }

@@ -115,10 +115,11 @@ trace and excludes generation, I/O, diagnostic rescoring and playback.
 Throughput describes an offline search.
 
 Both export modes work without a terminal. `--once` prints every candidate
-and measured search time. `--snapshot-html PATH` saves a standalone truecolor
-frame, omitting variable timings. It defaults to the final result at
-110 × 32. Use `--tick` for a specific frame, for example 12 for scanning,
-25 for coarse CFO or 40 for SSS. Set `--cols` and `--rows` to change the size.
+and measured search time. `--snapshot-html PATH` creates a new standalone
+truecolor frame (refusing to overwrite an existing file or symlink) and omits
+variable timings. It defaults to the final result at 110 × 32. Use `--tick`
+for a specific frame, for example 12 for scanning, 25 for coarse CFO or 40 for
+SSS. Set `--cols` and `--rows` to change the size.
 
 ## Pinned standards and waveform profile
 
