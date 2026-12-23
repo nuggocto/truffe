@@ -4,7 +4,7 @@ const truffe = @import("root.zig");
 const manifest = truffe.manifest;
 const Allocator = std.mem.Allocator;
 
-const max_json_bytes: usize = 64 * 1024;
+pub const max_json_bytes: usize = 64 * 1024;
 
 pub fn readJson(comptime T: type, arena: Allocator, io: Io, path: []const u8) !T {
     const stat = try Io.Dir.cwd().statFile(io, path, .{});

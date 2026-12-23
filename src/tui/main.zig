@@ -13,6 +13,7 @@ const eql = std.mem.eql;
 pub const std_options: std.Options = .{ .log_level = .warn };
 
 const help =
+    \\Usage: truffe-tui -V | --version
     \\Usage: truffe-tui [--scenario 1..6 | --capture PATH [--truth PATH]]
     \\                  [--theme auto|dark|light] [--no-motion]
     \\                  [--once | --snapshot-html PATH [--tick N] [--cols W] [--rows H]]
@@ -132,6 +133,11 @@ pub fn main(init: std.process.Init) !u8 {
     var buf: [4096]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(init.io, &buf);
     for (rest) |arg| {
+        if (eql(u8, arg, "-V") or eql(u8, arg, "--version")) {
+            try stdout.interface.print("truffe-tui {s} ({s})\n", .{ nr.version, nr.spec_edition });
+            try stdout.interface.flush();
+            return 0;
+        }
         if (eql(u8, arg, "-h") or eql(u8, arg, "--help")) {
             try stdout.interface.writeAll(help);
             try stdout.interface.flush();

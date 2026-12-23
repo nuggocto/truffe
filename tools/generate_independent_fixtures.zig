@@ -195,6 +195,40 @@ fn waveform(c: Capture, primary: Signs, bytes: []u8) !void {
     }
 }
 
+const fixture_sha256 = [1 + 3 * captures.len]struct { path: []const u8, hex: *const [64]u8 }{
+    .{ .path = "fixtures/independent/nid2_0_idx36/capture.json", .hex = "e4a92821a210e3791d9e7af62aae3aec08247a52e8d566a1b8a14ded5b935c25" },
+    .{ .path = "fixtures/independent/nid2_0_idx36/samples.cf32", .hex = "22d397f75f19c29606b9eb0c056010c3f9af3008c02c780bb20140ecff78abc8" },
+    .{ .path = "fixtures/independent/nid2_0_idx36/truth.json", .hex = "b943192ab5501170986e48151004e1a5cdacf2ad17dd5abe97dbbaef459a21a9" },
+    .{ .path = "fixtures/independent/nid2_1_idx4096/capture.json", .hex = "f88c6263a5d95b2922c881c9638c2b1ab3a09b8eabe2fca48404ac44480fea4d" },
+    .{ .path = "fixtures/independent/nid2_1_idx4096/samples.cf32", .hex = "732e41fe1c36941b0c5a91c77e7cf4d81e8082cd7fc6a0f7b97cc869e2296c8c" },
+    .{ .path = "fixtures/independent/nid2_1_idx4096/truth.json", .hex = "f8a44ed6a59361551321e73f2cdb532657e7e96c9f35277c070a70358be59a94" },
+    .{ .path = "fixtures/independent/nid2_2_idx719/capture.json", .hex = "3aba132eddb7e3c4149a732967997baf6b0576019b5788244742d463ed3e95ff" },
+    .{ .path = "fixtures/independent/nid2_2_idx719/samples.cf32", .hex = "7ec3517f497de694758eac950029d07420a4394aa7430e2bdc78c6f0ffe4dce4" },
+    .{ .path = "fixtures/independent/nid2_2_idx719/truth.json", .hex = "2ce99e88fb0129ff6f8a797c3dabc1f581489761aee50dbd89fc832f7004ced0" },
+    .{ .path = "fixtures/independent/pci0_ssb_idx584/capture.json", .hex = "a76581c0716a2e377433c76f26794a35deda1a9a973c1f689eb8aadc72b18dee" },
+    .{ .path = "fixtures/independent/pci0_ssb_idx584/samples.cf32", .hex = "92a441526ab52acb436ac8670ef94fbd9980a68413a178b3f16c6e2ea83864b8" },
+    .{ .path = "fixtures/independent/pci0_ssb_idx584/truth.json", .hex = "1037107eabe32f5fc3704ccf9bef246b42e3c7d4ed02b137b2000ec8593bcaf1" },
+    .{ .path = "fixtures/independent/pci1007_ssb_idx1132/capture.json", .hex = "6647fb163c54a56dfac80837c7dfe60b8bcc871f502a9127e4d1f8c0b1087313" },
+    .{ .path = "fixtures/independent/pci1007_ssb_idx1132/samples.cf32", .hex = "e55cbafc354ec87a59c4330fc5dbf7fa40cf45bcad17ce036d53af592ff0cd42" },
+    .{ .path = "fixtures/independent/pci1007_ssb_idx1132/truth.json", .hex = "fc6dc98be7d99e9d17c7d1a22243b80345c8a297cc3381d7cef50b0edcae2339" },
+    .{ .path = "fixtures/independent/pci127_pss_sss_idx4096/capture.json", .hex = "f88c6263a5d95b2922c881c9638c2b1ab3a09b8eabe2fca48404ac44480fea4d" },
+    .{ .path = "fixtures/independent/pci127_pss_sss_idx4096/samples.cf32", .hex = "d75311fb8e76b66566b905a46b0a10c1112b443f9ff9613369a551f19b7ea1db" },
+    .{ .path = "fixtures/independent/pci127_pss_sss_idx4096/truth.json", .hex = "1b1fee245ad351fc6204a7cfcd9ec6afc69782417bce3e388349a291af8c62d4" },
+    .{ .path = "fixtures/independent/pci127_ssb_cfo_pos3750_idx4096/capture.json", .hex = "f88c6263a5d95b2922c881c9638c2b1ab3a09b8eabe2fca48404ac44480fea4d" },
+    .{ .path = "fixtures/independent/pci127_ssb_cfo_pos3750_idx4096/samples.cf32", .hex = "6bf2112d631e0da74a7bd0d1cf4cf2e7f21e0879aecc953f1321980165ad11c4" },
+    .{ .path = "fixtures/independent/pci127_ssb_cfo_pos3750_idx4096/truth.json", .hex = "3654b4d56f5eeb02cff369aeca383160244b64d97a394fba3bf3f5e6c7181bd0" },
+    .{ .path = "fixtures/independent/pci127_ssb_idx4096/capture.json", .hex = "f88c6263a5d95b2922c881c9638c2b1ab3a09b8eabe2fca48404ac44480fea4d" },
+    .{ .path = "fixtures/independent/pci127_ssb_idx4096/samples.cf32", .hex = "93d38e39ad23e0e7a79ccac50cb4bdce6896be209f94bfcd0044c8aa95079022" },
+    .{ .path = "fixtures/independent/pci127_ssb_idx4096/truth.json", .hex = "1b1fee245ad351fc6204a7cfcd9ec6afc69782417bce3e388349a291af8c62d4" },
+    .{ .path = "fixtures/independent/pci502_ssb_cfo_neg7500_idx400/capture.json", .hex = "a76581c0716a2e377433c76f26794a35deda1a9a973c1f689eb8aadc72b18dee" },
+    .{ .path = "fixtures/independent/pci502_ssb_cfo_neg7500_idx400/samples.cf32", .hex = "8065d9a2fb9849946d5ac85398e5e7284ff2bd799372b67e7f257fecd6ec4368" },
+    .{ .path = "fixtures/independent/pci502_ssb_cfo_neg7500_idx400/truth.json", .hex = "ee290922c0b471d37c319d5d3e423d8d9e887ae037198c38c82df41d45a6b081" },
+    .{ .path = "fixtures/independent/pci502_ssb_idx400/capture.json", .hex = "a76581c0716a2e377433c76f26794a35deda1a9a973c1f689eb8aadc72b18dee" },
+    .{ .path = "fixtures/independent/pci502_ssb_idx400/samples.cf32", .hex = "94cb921edd5788438812bdff48a16e8245021d3306c38256c25eee1a78ae60fb" },
+    .{ .path = "fixtures/independent/pci502_ssb_idx400/truth.json", .hex = "2eb0fa531a51d43fa13775f1c324ad0aab0915a58d4c6b54f814b3605ccc1035" },
+    .{ .path = "fixtures/reference/sync_vectors.json", .hex = "5e21f298cf82b1883766b6b5e9dc178d19624bf983b66e2de8280f7165fd9d81" },
+};
+
 const Output = struct {
     io: std.Io,
     arena: std.mem.Allocator,
@@ -206,6 +240,12 @@ const Output = struct {
             errdefer std.debug.print("Missing or stale fixture {s}\n", .{path});
             const stored = try cwd.readFileAlloc(self.io, path, self.arena, .limited(data.len + 1));
             if (!std.mem.eql(u8, stored, data)) return error.StaleFixture;
+            const expected = for (fixture_sha256) |entry| {
+                if (std.mem.eql(u8, path, entry.path)) break entry.hex;
+            } else return error.UnpinnedFixture;
+            var digest: [32]u8 = undefined;
+            std.crypto.hash.sha2.Sha256.hash(stored, &digest, .{});
+            if (!std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), expected)) return error.FixtureDigestMismatch;
         } else {
             try cwd.createDirPath(self.io, std.Io.Dir.path.dirname(path).?);
             try cwd.writeFile(self.io, .{ .sub_path = path, .data = data });

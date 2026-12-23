@@ -7,15 +7,55 @@ evidence is strong enough. The receiver searches for carrier-frequency offset
 (CFO) between −7,500 and +7,500 Hz. It has no channel equalizer. Cells can
 reuse a PCI.
 
+## Architecture
+
+```text
+I/Q acquisition                   External preprocessing
+  published SDR file -----------> convert (mix, filter, decimate) --+
+  independent carrier sums ----------------------------------------+
+  generate (optional noise, CFO and taps) --------------------------+
+                                                                   |
+                         capture.json + samples.cf32 <-------------+
+                                     |
+                               validate and load
+                                     |
+Blind search                         v
+              PSS over time, 3 identities and 7 CFOs
+                                     |
+                 global suppression, up to 8 peaks
+                                     |
+              refine CFO, extract SSS, test 336 identities
+                                     |
+Candidate reporting                  v
+                     detect -> JSON or CSV with scores
+                                     |
+Separate evaluation                  v
+  truth.json -----------------> compare (JSON report only)
+                                     |
+                       hits, misses, errors, false alarms
+```
+
+The detector borrows one contiguous buffer and caller-owned scratch space.
+It never opens the truth file. A missing or ambiguous SSS leaves the PCI
+unset. The evaluator can score timing and identity separately from the
+search. The optional terminal demo and the plot tool observe the same
+search through the standard-library telemetry module.
+
+The design records explain [global peak selection](decisions/0001-global-peak-selection.md),
+[when to run SSS](decisions/0002-sss-after-peak-selection.md),
+[CFO and calibration](decisions/0003-cfo-search-and-calibrated-thresholds.md),
+[linear FFT correlation](decisions/0004-fft-correlation.md),
+[SDR preprocessing](decisions/0005-real-capture-preprocessing.md),
+[the optional terminal](decisions/0006-optional-vaxis-tui.md) and
+[release evidence](decisions/0007-reproducible-release-evidence.md).
+
 ## Toolchain and workflow
 
-- **Compiler:** Zig `0.17.1` on Linux x86_64 (`minimum_zig_version = "0.17.1"` in
-  `build.zig.zon`, exact `0.17.1` pinned in `.github/workflows/ci.yml`).
-- The CLI, tests and fixture generator use only Zig and its standard library.
-  The tests run offline.
-- **License:** Apache-2.0.
-
-Common commands:
+Truffe 0.1.0 uses Zig `0.17.1` on x86_64 Linux. The package sets this
+minimum and CI pins the exact compiler. The CLI, tests, study runner and
+plot generator use only the standard library. The tests run offline.
+Both binaries accept `-V` and `--version` and report the package version
+and standards edition.
 
 ```sh
 zig fmt --check .          # verify canonical formatting
@@ -25,6 +65,9 @@ zig build fixtures:check   # check stored fixture bytes without writing
 zig build fixtures         # regenerate reference vectors and captures
 zig build eval -Doptimize=safe  # run the seeded 5 ms study
 zig build eval:20ms -Doptimize=safe  # run the seeded 20 ms study
+zig build plots -Doptimize=safe       # regenerate docs/plots/*.svg
+zig build plots:check -Doptimize=safe # compare all SVGs without writing
+zig build bench -Doptimize=safe      # profile with safety checks
 zig build bench -Doptimize=fast      # profile the 20 ms detector
 zig build                  # build debug binary into zig-out/bin/truffe
 zig build run -- --help    # run CLI directly
@@ -33,8 +76,7 @@ zig build -Doptimize=safe  # safety-checked optimized build
 zig build -Doptimize=fast  # unchecked optimized build for benchmarks
 ```
 
-For local convenience, `mise.toml` exposes the same commands as tasks (mise is
-used strictly as a task runner here, not to manage tool versions):
+Optional mise tasks run the same commands with the installed compiler.
 
 ```sh
 mise tasks                 # list available local tasks
@@ -46,6 +88,8 @@ mise run fixtures:check    # verify the reference files
 mise run fixtures          # regenerate the reference files
 mise run eval              # measure detection and multipath in safe mode
 mise run eval:20ms         # measure 20 ms detection in safe mode
+mise run plots             # redraw the four release plots
+mise run plots:check       # verify the SVGs in safe mode
 mise run bench:safe        # profile with safety checks
 mise run bench             # profile in fast mode
 mise run build             # debug build
@@ -53,7 +97,7 @@ mise run build:safe        # safety-checked release build
 mise run build:fast        # unchecked release build for benchmarks
 mise run run -- --help     # run the truffe CLI with arguments
 mise run convert -- --help # convert an SDR file in safe mode
-mise run ci                # run fmt:check, check, test, and build:safe
+mise run ci                # run fmt:check, check, test, build:safe and plots:check
 ```
 
 Always report the exact optimize mode alongside any timing or CPU benchmark.
@@ -260,7 +304,7 @@ components and unsupported rates, formats, profiles or schema versions.
 Both decode up to 8,192 pairs per read using a 64 KiB byte buffer.
 `inspect` accumulates energy and peak power in sample order and reuses a
 128 KiB decoded buffer. `detect` keeps one contiguous complex `f64` array
-(2,457,600 bytes at 20 ms). Its template bank, correlator and workspace
+(2,457,600 bytes at 20 ms). Its `PssTemplates`, `FftCorrelator` and `Workspace`
 take 221,208, 688,192 and 229,440 bytes respectively on x86_64 Linux,
 independent of capture length.
 
@@ -395,6 +439,17 @@ of the second. Equal scores favor the smaller identity. The frozen
 minimum score is 0.15 and the winner must score at least twice the runner-up.
 See [the SSS search decision](decisions/0002-sss-after-peak-selection.md)
 and [the CFO and threshold decision](decisions/0003-cfo-search-and-calibrated-thresholds.md).
+
+### Reading the correlation plots
+
+The independent `pci127_ssb_cfo_pos3750_idx4096` capture puts the true
+CFO halfway between two grid points. The top panel keeps the maximum
+score in each of 512 columns. The middle panel holds the winning sample
+and PSS identity fixed. Both nearby CFOs round to 0.9774. The detector
+starts at +2,500 Hz and refines twice. The last panel shows all 336 SSS
+scores after correction. The runner-up belongs to a different identity.
+
+![PSS peak at 4096, CFO refinement to +3750 Hz and SSS identity 42 for PCI 127](plots/correlation.svg)
 
 ## Seeded 5 ms study
 
@@ -547,6 +602,16 @@ across the 127 bins. A common phase correction cannot undo those changes.
 These results describe the listed taps and seeds, with no universal limit
 on the number of paths.
 
+The figure uses the same seven seeds and estimator. Alongside the mild
+channel it adds two cases for the plot only. The three equal taps arrive
+at 0, 5 and 11 samples. The four equal taps arrive at 0, 12, 28 and 44.
+The generator normalizes total tap power. At 0 dB the four-tap channel
+gave 3/7 delay-window hits and 7/7 correct SSS identities with known
+timing and CFO. The note below the bars refers to `dense6` and `dense8`
+in the table.
+
+![Exact, delay-window and known-sync hits for two, three and four taps. At 0 dB the six- and eight-tap channels never cleared the PSS gate.](plots/multipath.svg)
+
 ## Seeded 20 ms study
 
 `mise run eval:20ms` uses Zig 0.17.1 in `safe` mode on x86_64 Linux.
@@ -597,9 +662,17 @@ frequency errors in Hz, both over matches only.
 All 154 matches had exact timing. Different seeds and burst positions
 prevent attributing the higher −8 dB hit count to capture length alone.
 
+![PCI recovery and CFO error for the two held-out sweeps. No frequency estimates enter the plot at −10 dB because neither search found a match.](plots/quality.svg)
+
 ## Release profiling
 
-These runs used Zig 0.17.1, the native x86_64 Linux target on an Intel
+![Median wall and CPU time per 20 ms capture on preloaded buffers](plots/benchmark.svg)
+
+The [release snapshot](plots/benchmark_snapshot.zon) records both timing
+distributions as medians and interquartile ranges. `zig build plots`
+reads those measurements without timing the local machine.
+
+Truffe 0.1.0 ran with Zig 0.17.1, the native x86_64 Linux target on an Intel
 Core Ultra 9 288V (Lunar Lake), four `f64` lanes and the process arena.
 The build uses Zig's default linking and LTO settings. Reproduce with
 `mise run bench:safe` (`-Doptimize=safe`) and `mise run bench`
@@ -614,25 +687,25 @@ fields and the maximum score within 1e-12, with zero fallback windows.
 The direct search has one warmup and five timed trials. The other repeated
 measurements have three warmups and 25 trials. Wall and process CPU
 medians use `std.Io.Clock.awake` and `cpu_process`. IQR is the difference
-between the 75th and 25th percentile wall times. Throughput and speedup
+between the 75th and 25th percentiles for each clock. Throughput and speedup
 use median wall time. The offline ratio divides 20 ms of capture by search
 time. It excludes file I/O and initialization and gives no real-time SDR
 guarantee.
 
-| Mode | Input | Search | Wall ms | CPU ms | IQR ms | Min ms | Max ms | MS/s | Offline | vs direct |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| safe | SSB | Direct | 692.007123 | 685.975944 | 9.072213 | 681.642864 | 698.933741 | 0.2220 | 0.0289× | 1.00× |
-| safe | SSB | Scalar FFT | 18.555038 | 18.383037 | 0.463505 | 18.055742 | 19.273311 | 8.2781 | 1.0779× | 37.29× |
-| safe | SSB | SIMD FFT | 8.365536 | 8.271705 | 0.246348 | 8.200611 | 8.754295 | 18.3610 | 2.3908× | 82.72× |
-| safe | Noise | Direct | 673.351480 | 669.775012 | 0.082949 | 673.312855 | 673.445713 | 0.2281 | 0.0297× | 1.00× |
-| safe | Noise | Scalar FFT | 17.976751 | 17.868970 | 0.127197 | 17.840829 | 18.292585 | 8.5444 | 1.1125× | 37.46× |
-| safe | Noise | SIMD FFT | 8.203356 | 8.148689 | 0.029075 | 8.145477 | 8.477865 | 18.7240 | 2.4380× | 82.08× |
-| fast | SSB | Direct | 685.002873 | 683.310209 | 2.714154 | 683.306841 | 696.783917 | 0.2242 | 0.0292× | 1.00× |
-| fast | SSB | Scalar FFT | 18.322991 | 18.267319 | 0.027175 | 18.242473 | 18.773723 | 8.3829 | 1.0915× | 37.38× |
-| fast | SSB | SIMD FFT | 8.364675 | 8.346137 | 0.024343 | 8.334089 | 8.530037 | 18.3629 | 2.3910× | 81.89× |
-| fast | Noise | Direct | 683.894484 | 682.359162 | 0.154835 | 683.567506 | 685.010223 | 0.2246 | 0.0292× | 1.00× |
-| fast | Noise | Scalar FFT | 18.232969 | 18.185402 | 0.114057 | 18.191093 | 18.582035 | 8.4243 | 1.0969× | 37.51× |
-| fast | Noise | SIMD FFT | 8.294897 | 8.270855 | 0.024989 | 8.275361 | 8.380922 | 18.5174 | 2.4111× | 82.45× |
+| Mode | Input | Search | Wall ms | CPU ms | Wall IQR ms | CPU IQR ms | MS/s | Offline | vs direct |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| safe | SSB | Direct | 690.291453 | 684.184281 | 3.949582 | 4.108190 | 0.2225 | 0.0290× | 1.00× |
+| safe | SSB | Scalar FFT | 18.860946 | 18.739892 | 0.191517 | 0.165834 | 8.1438 | 1.0604× | 36.60× |
+| safe | SSB | SIMD FFT | 8.959298 | 8.895454 | 0.086647 | 0.063342 | 17.1442 | 2.2323× | 77.05× |
+| safe | Noise | Direct | 686.439488 | 681.215401 | 3.576635 | 3.438388 | 0.2238 | 0.0291× | 1.00× |
+| safe | Noise | Scalar FFT | 19.270701 | 19.045174 | 0.557709 | 0.575655 | 7.9706 | 1.0378× | 35.62× |
+| safe | Noise | SIMD FFT | 9.118687 | 9.050894 | 0.340473 | 0.319037 | 16.8445 | 2.1933× | 75.28× |
+| fast | SSB | Direct | 701.251695 | 699.047059 | 2.412776 | 2.152045 | 0.2190 | 0.0285× | 1.00× |
+| fast | SSB | Scalar FFT | 19.368389 | 19.313494 | 0.543164 | 0.560515 | 7.9304 | 1.0326× | 36.21× |
+| fast | SSB | SIMD FFT | 9.274717 | 9.253811 | 0.366147 | 0.357816 | 16.5612 | 2.1564× | 75.61× |
+| fast | Noise | Direct | 706.162350 | 704.043419 | 3.250010 | 3.464045 | 0.2175 | 0.0283× | 1.00× |
+| fast | Noise | Scalar FFT | 19.498190 | 19.423007 | 0.756573 | 0.759323 | 7.8777 | 1.0257× | 36.22× |
+| fast | Noise | SIMD FFT | 9.161691 | 9.127048 | 0.285555 | 0.276625 | 16.7655 | 2.1830× | 77.08× |
 
 Each stage cell gives wall / CPU milliseconds per capture unless marked
 per peak. The search processes 100 blocks. Stage timings come from a
@@ -643,19 +716,19 @@ are per peak, measured in batches of 1,000. Noise produced no candidates.
 
 | Operation | safe SSB | safe noise | fast SSB | fast noise |
 | --- | ---: | ---: | ---: | ---: |
-| Cached read + decode | 0.225262 / 0.225738 | 0.103363 / 0.102204 | 0.215869 / 0.215094 | 0.101691 / 0.101714 |
-| Unpack + block energy | 0.183945 / 0.183029 | 0.183039 / 0.182320 | 0.168596 / 0.167754 | 0.167009 / 0.166257 |
-| Window energy | 0.190122 / 0.189724 | 0.189953 / 0.189503 | 0.183671 / 0.183285 | 0.183629 / 0.183157 |
-| Forward FFTs | 0.251070 / 0.251269 | 0.250279 / 0.250258 | 0.257034 / 0.257009 | 0.256466 / 0.256591 |
-| Products, inverse FFTs and max scan for all 21 hypotheses | 7.662975 / 7.611586 | 7.643936 / 7.606031 | 7.778295 / 7.762635 | 7.767011 / 7.751013 |
-| Suppression and direct rescore | 0.004788 / 0.004796 | 0.000274 / 0.000263 | 0.004754 / 0.004757 | 0.000234 / 0.000227 |
-| Two-pass fine CFO per peak | 0.002719 / 0.002713 | - | 0.002756 / 0.002752 | - |
-| SSS extraction and 336 scores per peak | 0.041628 / 0.041384 | - | 0.042227 / 0.042139 | - |
+| Cached read + decode | 0.109283 / 0.108367 | 0.100670 / 0.100691 | 0.108250 / 0.107990 | 0.101512 / 0.100582 |
+| Unpack + block energy | 0.204848 / 0.204004 | 0.218113 / 0.215948 | 0.215030 / 0.213798 | 0.212055 / 0.211028 |
+| Window energy | 0.190379 / 0.189868 | 0.193400 / 0.193018 | 0.187814 / 0.186888 | 0.185154 / 0.184598 |
+| Forward FFTs | 0.250742 / 0.250749 | 0.254185 / 0.254428 | 0.263912 / 0.262683 | 0.258602 / 0.257632 |
+| Products, inverse FFTs and max scan for all 21 hypotheses | 8.314225 / 8.265011 | 8.451376 / 8.410906 | 8.626334 / 8.592925 | 8.501466 / 8.485894 |
+| Suppression and direct rescore | 0.004900 / 0.004898 | 0.000330 / 0.000315 | 0.006505 / 0.006331 | 0.000235 / 0.000328 |
+| Two-pass fine CFO per peak | 0.002767 / 0.002734 | - | 0.002762 / 0.002751 | - |
+| SSS extraction and 336 scores per peak | 0.042543 / 0.042281 | - | 0.042642 / 0.042535 | - |
 
-One cold template and spectrum initialization took 0.321290 / 0.319145 ms
-in `safe` and 0.643370 / 0.642648 ms in `fast`. Pre-rotation leaves 0 ms
+One cold template and spectrum initialization took 0.245508 / 0.244602 ms
+in `safe` and 0.726819 / 0.720927 ms in `fast`. Pre-rotation leaves 0 ms
 of coarse CFO mixing during search. Linux peak RSS for the whole profiler
-was 12,488 KiB in `safe` and 8,328 KiB in `fast`. The process also keeps
+was 11,696 KiB in `safe` and 8,248 KiB in `fast`. The process also keeps
 the direct scratch array, both FFT banks and the encoded capture.
 
 ## Independent fixtures
@@ -671,7 +744,9 @@ and a set bit denotes -1. No upstream implementation is bundled.
 `fixtures/reference/sync_vectors.json` holds all three PSS vectors and SSS
 vectors for PCIs 0, 127 and 1007. The tool sums occupied carriers at signed
 frequencies directly and copies the last 36 useful samples into each prefix.
-The original PSS recordings retain their sample bytes.
+`zig build fixtures:check` verifies the SHA-256 digest of each of the 31
+files as well as comparing regenerated bytes. The table covers the sign
+vectors and all ten sets of capture metadata, sample bytes and truth.
 
 The six full blocks follow [TS 38.211 sections 5.2.1, 7.3.3, 7.4.1.4 and 7.4.3](https://www.etsi.org/deliver/etsi_ts/138200_138299/138211/17.11.00_60/ts_138211v171100p.pdf).
 They use SSB index zero and half-frame zero. Symbols 1 and 3 use all 240
@@ -909,6 +984,88 @@ and seeds. They do not attribute any particular impairment to either file.
 | CFO beyond the grid | At +15 kHz, refinement from +7.5 kHz recovers PCI 127 within 1 Hz. At +18 kHz no peak passes. |
 | Adjacent traffic | QPSK on all 272 bins outside −120..119 (seed 51002) adds power to the PSS denominator. At +6 dB relative to useful PSS power PCI 127 survives. At +8 dB no peak passes. |
 
+## Bugs caught along the way
+
+### Search and calibration
+
+- FFT roundoff put the later of two tied starts first. Suppression erased
+  the earlier start, the only one with room for SSS. The search now scores
+  near ties directly before suppression and at the retention cutoff. The
+  [detector test](../src/pss_detector.zig) repeats 508 samples to tie
+  starts 36 and 544. It requires PCI 128 at 36.
+- The FFT path divided by energy before checking the floor. Silent windows
+  could produce 0/0. It now rejects low energy before division. FFT parity
+  tests cover silence and both sides of the energy gate. The CLI silence
+  test requires an empty report.
+- A finite `f64` input could overflow an intermediate FFT score. Treating
+  that score as zero discarded a valid peak. Non-finite energies or scores
+  now trigger direct scoring. The extreme-scale test multiplies a PSS by
+  `2.692098214342373e154` and requires one fallback and a score within
+  `1e-12` of one.
+- Converting an extreme signed tone bin to floating point lost low bits
+  and generated the wrong frequency. The generator now wraps the integer
+  modulo 512 first. The [signed-bin test](../src/generator.zig) compares
+  extreme bins with their small aliases.
+- With zero gain, `--snr-db` computed zero reference power and silently
+  added no noise. The generator now rejects nonpositive reference power.
+  The invalid-noise unit test and CLI option test expect `InvalidSnr`.
+- Noise-only captures rarely reached SSS, leaving its noise threshold
+  untested. The evaluator now injects PSS alone into noise on disjoint
+  seeds. Both `eval` profiles check for invented PCIs. Seeds 1100–1120
+  produced 21 PSS hits, a maximum SSS score of 0.0670 and no PCI.
+- Checking only PSS identity 1 suggested over 2× headroom above the clean
+  pre-prefix sidelobe. Identity 2 reaches 0.07782, so the ratio is 1.93×.
+  The [sidelobe test](../src/root.zig) scans all starts before the prefix
+  for all three identities and checks the measured maxima against the gate.
+
+### Files and reports
+
+- `iq.readSamples` multiplied an unchecked sample offset by eight in
+  `usize`. A large offset could overflow before the read. The loader
+  bounds the entire interval and forms the byte offset in `u64`.
+  The [I/Q test](../src/iq.zig) tries a nonempty read at the sample cap
+  and at `maxInt(usize)` and expects `CaptureTooLarge` before I/O.
+- Opening a named pipe before checking its type could wait forever for
+  a writer. The loader checks file type before open. Zig's exclusive
+  reader limit also rejected exactly 64 KiB of JSON. The size check keeps
+  the inclusive cap and the reader allows one extra byte. The [CLI file
+  boundary test](../tests/cli_test.zig) covers a FIFO and both 65,536
+  and 65,537 bytes.
+- `compare` counted extras while searching for the match. Reordering
+  candidates could change false alarms. It now chooses the match first,
+  then counts the rest. The CLI test swaps a PCI and a PSS-only candidate
+  and requires the same result. A second test checks ties by sample index.
+- Reports could claim a PCI with missing or contradictory SSS evidence.
+  Validation now checks the status against the window, scores, margins
+  and identity arithmetic. The CLI test mutates a valid report and
+  requires rejection of inconsistent or incomplete fields.
+- A multi-channel SigMF file could interleave channels into one invalid
+  time series. The converter checks `core:num_channels` before conversion,
+  defaulting to one only when absent. The [SigMF test](../tools/convert_capture.zig)
+  rejects zero and two channels and accepts single-channel metadata.
+
+### Terminal and build
+
+The snapshot test runs with `-Dtui=true`. The key sequences and shortcut
+checks below are manual regression checks.
+
+- Opening an HTML snapshot for truncation could overwrite the input or
+  a symlink target. Exclusive creation now fails on an existing path.
+  The [snapshot test](../src/tui/main.zig) verifies that the file and
+  symlink target keep their original bytes.
+- A partial escape sequence could stall the parser while playback paused.
+  The poll loop now wakes after 50 ms to discard incomplete input. Pause,
+  press Escape, wait more than 50 ms and press `q`. The terminal must exit.
+- Escape followed immediately by Ctrl-C could turn the interrupt into a
+  modified key. The loop now checks byte 3 before parsing. Send those
+  two bytes together and check that the shell regains its normal settings.
+- The `tui` shortcut could reuse a staged executable after a source edit.
+  The nested build now runs on each invocation. Both shortcuts also pass
+  the requested CPU, which they previously dropped. Build `tui` twice
+  with a visible source change in a scratch copy and verify the second
+  binary reflects it. Run `zig build tui -Dcpu=baseline --verbose` and
+  check the nested command for `-Dcpu=baseline`.
+
 ## Module layout
 
 | File | Responsibility |
@@ -928,7 +1085,8 @@ and seeds. They do not attribute any particular impairment to either file.
 | `src/tui/palette.zig`, `src/tui/rabasse.zig`, `src/tui/particles.zig` | Terminal colors and animated bench |
 | `src/tui/html.zig` | Standalone snapshots of the same screen cells |
 | `tools/generate_independent_fixtures.zig` | Independent reference vectors, carrier sums and byte checks |
-| `tools/evaluate_study.zig` | Seeded noise, SNR, CFO and multipath measurements |
+| `tools/study.zig`, `tools/evaluate_study.zig` | Seeded noise, SNR, CFO and multipath measurements |
+| `tools/generate_plots.zig` | SVG rendering and byte checks for fixture diagnostics, studies and saved timings |
 | `tools/bench.zig` | Deterministic capture profiling, CPU timing and direct parity checks |
 | `tools/convert_capture.zig` | Raw IQ conversion, SigMF checks, mixing and centered decimation |
 | `tests/real_world_test.zig` | Synthetic interference, repetition, oscillator and clock errors |

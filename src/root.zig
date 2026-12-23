@@ -14,7 +14,7 @@ pub const pss_detector = @import("pss_detector.zig");
 pub const manifest = @import("manifest.zig");
 pub const compare = @import("compare.zig");
 
-pub const version = "0.0.0";
+pub const version = @import("package").version;
 pub const spec_edition = "3GPP TS 38.211 / TS 38.213 Release 17 (v17.11.0)";
 
 /// Maximum raw I/Q file size accepted by the loader (16 MiB).
@@ -115,4 +115,73 @@ test {
     _ = pss_detector;
     _ = manifest;
     _ = compare;
+}
+
+test "release contract for the CLI, waveform, schema and detection gates" {
+    const equal = std.testing.expectEqual;
+    try std.testing.expectEqualStrings("0.1.0", version);
+    try std.testing.expectEqualStrings("3GPP TS 38.211 / TS 38.213 Release 17 (v17.11.0)", spec_edition);
+    const profile = Profile.fr1_15khz_case_a;
+    try std.testing.expectEqualDeep(Profile{
+        .name = "fr1-15khz-7p68msps-case-a",
+        .sample_rate_hz = 7_680_000,
+        .subcarrier_spacing_hz = 15_000,
+        .fft_size = 512,
+        .cp_len_long_samples = 40,
+        .cp_len_short_samples = 36,
+        .ssb_first_symbol_in_slot = 2,
+        .sync_first_ssb_subcarrier = 56,
+    }, profile);
+    try equal(1096, profile.sssUsefulOffsetSamples());
+    try equal(1608, profile.sssLookaheadSamples());
+
+    try equal(16 * 1024 * 1024, max_iq_bytes);
+    try equal(127, pss_len);
+    try equal(127, sss_len);
+    try equal(240, ssb_subcarrier_count);
+    try equal(4, ssb_symbol_count);
+    try equal(3, n_id_2_count);
+    try equal(336, n_id_1_count);
+    try equal(1008, pci_count);
+    try equal(3, manifest.schema_version);
+    try equal(2_097_152, iq.max_samples);
+    try equal(64 * 1024, capture_io.max_json_bytes);
+
+    try std.testing.expectEqualSlices(f64, &.{ -7500, -5000, -2500, 0, 2500, 5000, 7500 }, &nr_sync.coarse_cfo_grid);
+    try equal(8, pss_detector.max_candidates);
+    try equal(512, pss_detector.suppression_radius);
+    try equal(1e-12, pss_detector.min_window_energy);
+    try equal(0.15, pss_detector.min_score);
+    try equal(2.0, pss_detector.min_nid2_margin);
+    try equal(5.12e-10, pss_detector.min_sss_energy);
+    try equal(0.15, pss_detector.min_sss_score);
+    try equal(2.0, pss_detector.min_sss_margin);
+    try equal(2048, pss_detector.fft_block_size);
+    try equal(1537, pss_detector.fft_valid_step);
+    try equal(7162, pss_detector.exact_retained_peaks);
+}
+
+test "clean sidelobes before the cyclic prefix stay below the PSS gate for every identity" {
+    const templates = try std.testing.allocator.create(nr_sync.PssTemplates);
+    defer std.testing.allocator.destroy(templates);
+    templates.init();
+
+    const size = Profile.fr1_15khz_case_a.fft_size;
+    const start = size + Profile.fr1_15khz_case_a.cp_len_short_samples;
+    var samples: [start + size]Complex = undefined;
+    for ([_]f64{ 0.06123, 0.06919, 0.07782 }, 0..) |expected, id| {
+        try generator.generate(.{ .pss = .{
+            .pss_useful_start = start,
+            .n_id_2 = @intCast(id),
+            .gain = .{ .re = 1 },
+        } }, &samples);
+
+        var highest: f64 = 0;
+        for (0..size) |i| {
+            const peak = pss_detector.scoreWindow(templates, samples[i..][0..size], i) orelse continue;
+            highest = @max(highest, peak.score);
+        }
+        try std.testing.expectApproxEqAbs(expected, highest, 5e-6);
+        try std.testing.expect(highest < pss_detector.min_score);
+    }
 }

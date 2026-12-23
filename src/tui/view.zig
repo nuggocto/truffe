@@ -188,7 +188,7 @@ fn pss(self: *View, area: Window, m: *const Model) void {
     const chart = win.child(.{ .x_off = 6, .y_off = 1, .width = win.width - 7, .height = h });
     const visible = m.visibleBuckets();
     self.plot(chart, &e.trace.scores, visible, detector.min_score);
-    self.label(win, 1, h - thresholdRow(h, detector.min_score), "0.15", p.ruler);
+    self.label(win, 1, h - thresholdRow(h, detector.min_score), std.fmt.comptimePrint("{d:.2}", .{detector.min_score}), p.ruler);
     if (h > 2) self.label(win, 1, 1, "1.00", p.border);
     const ruler = win.child(.{ .x_off = 6, .y_off = h + 1, .width = chart.width, .height = 1 });
     for (0..ruler.width) |x| self.label(ruler, @intCast(x), 0, if (x % 8 == 0) "┬" else "─", p.border);

@@ -1,6 +1,6 @@
 .{
     .name = .truffe,
-    .version = "0.0.0",
+    .version = "0.1.0",
     .fingerprint = 0xbca7e3112b94885b, // Changing this has security and trust implications.
     .minimum_zig_version = "0.17.1",
 
@@ -21,5 +21,7 @@
         "tests",
         "LICENSE",
         "README.md",
+        "CHANGELOG.md",
+        "docs",
     },
 }

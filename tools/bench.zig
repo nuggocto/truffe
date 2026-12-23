@@ -74,6 +74,7 @@ const Stats = struct {
             @as(f64, count) / 1000.0 / mid.wall,           20 / mid.wall, (baseline orelse mid.wall) / mid.wall,
             fallback,
         });
+        if (clocks.cpu) print("  CPU IQR {d:.6} ms\n", .{self.cpu[3 * last / 4] - self.cpu[last / 4]});
         return mid.wall;
     }
 };

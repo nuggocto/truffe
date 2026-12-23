@@ -38,7 +38,7 @@ run = "zig build convert -Doptimize=safe --"
 
 [tasks.ci]
 description = "Run the full CI verification suite locally"
-depends = ["fmt:check", "check", "test", "build:safe"]
+depends = ["fmt:check", "check", "test", "build:safe", "plots:check"]
 
 [tasks.fixtures]
 description = "Regenerate independent fixtures"
@@ -75,3 +75,11 @@ run = "zig build tui -Dtui=true -Doptimize=safe"
 [tasks."test:tui"]
 description = "Run the full suite including the terminal UI"
 run = "zig build test -Dtui=true"
+
+[tasks.plots]
+description = "Regenerate the four release plots"
+run = "zig build plots -Doptimize=safe"
+
+[tasks."plots:check"]
+description = "Verify the committed SVGs without writing"
+run = "zig build plots:check -Doptimize=safe"

@@ -1,0 +1,176 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="788" viewBox="0 0 960 788" role="img" aria-labelledby="title desc">
+<title id="title">Held-out PCI recovery and frequency error</title>
+<desc id="desc">Each duration uses 21 complete SSBs per SNR. Rings show 20 ms captures and dots show 5 ms captures. Frequency errors include only matches.</desc>
+<rect x="1" y="1" width="958" height="786" rx="14" fill="#fcfcfa" stroke="#d8d5cc" stroke-width="2"/>
+<style>
+text { font: 16px "DejaVu Sans", sans-serif; fill: #203344 }
+.title { font-size: 25px; font-weight: bold }
+.head { font-size: 19px; font-weight: bold }
+.note { fill: #42586a; font-size: 15px }
+.num { font: 15px "DejaVu Sans Mono", monospace }
+.tick { font: 14px "DejaVu Sans Mono", monospace; fill: #42586a }
+</style>
+<text x="36.0" y="44.0" class="title" text-anchor="start">Held-out PCI recovery and frequency error</text>
+<text x="36.0" y="74.0" class="note" text-anchor="start">189 SSBs per duration   /   21 per SNR   /   ±2 samples   /   0 wrong PCIs</text>
+<text x="36.0" y="119.0" class="head" text-anchor="start">PCI recovery (%)</text>
+<path d="M619.00 114.00L655.00 114.00" stroke="#006ba6" stroke-width="3.0"/>
+<circle cx="637.00" cy="114.00" r="3" stroke="#006ba6" stroke-width="2" fill="#006ba6"/>
+<text x="665.0" y="119.0" class="note" text-anchor="start">5 ms</text>
+<path d="M754.00 114.00L790.00 114.00" stroke="#b44b08" stroke-width="3.0" stroke-dasharray="6 4"/>
+<circle cx="772.00" cy="114.00" r="6" stroke="#b44b08" stroke-width="2" fill="none"/>
+<text x="800.0" y="119.0" class="note" text-anchor="start">20 ms</text>
+<path d="M92.00 330.00L892.00 330.00" stroke="#d8d5cc" stroke-width="1.0"/>
+<text x="75.0" y="335.0" class="tick" text-anchor="end">0</text>
+<path d="M92.00 294.00L892.00 294.00" stroke="#d8d5cc" stroke-width="1.0"/>
+<text x="75.0" y="299.0" class="tick" text-anchor="end">20</text>
+<path d="M92.00 258.00L892.00 258.00" stroke="#d8d5cc" stroke-width="1.0"/>
+<text x="75.0" y="263.0" class="tick" text-anchor="end">40</text>
+<path d="M92.00 222.00L892.00 222.00" stroke="#d8d5cc" stroke-width="1.0"/>
+<text x="75.0" y="227.0" class="tick" text-anchor="end">60</text>
+<path d="M92.00 186.00L892.00 186.00" stroke="#d8d5cc" stroke-width="1.0"/>
+<text x="75.0" y="191.0" class="tick" text-anchor="end">80</text>
+<path d="M92.00 150.00L892.00 150.00" stroke="#d8d5cc" stroke-width="1.0"/>
+<text x="75.0" y="155.0" class="tick" text-anchor="end">100</text>
+<text x="92.0" y="355.0" class="tick" text-anchor="middle">-10</text>
+<text x="172.0" y="355.0" class="tick" text-anchor="middle">-8</text>
+<text x="252.0" y="355.0" class="tick" text-anchor="middle">-6</text>
+<text x="332.0" y="355.0" class="tick" text-anchor="middle">-4</text>
+<text x="412.0" y="355.0" class="tick" text-anchor="middle">-2</text>
+<text x="492.0" y="355.0" class="tick" text-anchor="middle">0</text>
+<text x="612.0" y="355.0" class="tick" text-anchor="middle">3</text>
+<text x="732.0" y="355.0" class="tick" text-anchor="middle">6</text>
+<text x="892.0" y="355.0" class="tick" text-anchor="middle">10</text>
+<text x="492.0" y="381.0" class="note" text-anchor="middle">SNR (dB)</text>
+<circle cx="92.00" cy="330.00" r="3" stroke="#006ba6" stroke-width="2" fill="#006ba6"/>
+<path d="M92.00 330.00L172.00 312.86" stroke="#006ba6" stroke-width="2.5"/>
+<circle cx="172.00" cy="312.86" r="3" stroke="#006ba6" stroke-width="2" fill="#006ba6"/>
+<path d="M172.00 312.86L252.00 150.00" stroke="#006ba6" stroke-width="2.5"/>
+<circle cx="252.00" cy="150.00" r="3" stroke="#006ba6" stroke-width="2" fill="#006ba6"/>
+<path d="M252.00 150.00L332.00 150.00" stroke="#006ba6" stroke-width="2.5"/>
+<circle cx="332.00" cy="150.00" r="3" stroke="#006ba6" stroke-width="2" fill="#006ba6"/>
+<path d="M332.00 150.00L412.00 150.00" stroke="#006ba6" stroke-width="2.5"/>
+<circle cx="412.00" cy="150.00" r="3" stroke="#006ba6" stroke-width="2" fill="#006ba6"/>
+<path d="M412.00 150.00L492.00 150.00" stroke="#006ba6" stroke-width="2.5"/>
+<circle cx="492.00" cy="150.00" r="3" stroke="#006ba6" stroke-width="2" fill="#006ba6"/>
+<path d="M492.00 150.00L612.00 150.00" stroke="#006ba6" stroke-width="2.5"/>
+<circle cx="612.00" cy="150.00" r="3" stroke="#006ba6" stroke-width="2" fill="#006ba6"/>
+<path d="M612.00 150.00L732.00 150.00" stroke="#006ba6" stroke-width="2.5"/>
+<circle cx="732.00" cy="150.00" r="3" stroke="#006ba6" stroke-width="2" fill="#006ba6"/>
+<path d="M732.00 150.00L892.00 150.00" stroke="#006ba6" stroke-width="2.5"/>
+<circle cx="892.00" cy="150.00" r="3" stroke="#006ba6" stroke-width="2" fill="#006ba6"/>
+<circle cx="92.00" cy="330.00" r="6" stroke="#b44b08" stroke-width="2" fill="none"/>
+<path d="M92.00 330.00L172.00 270.00" stroke="#b44b08" stroke-width="2.5" stroke-dasharray="6 4"/>
+<circle cx="172.00" cy="270.00" r="6" stroke="#b44b08" stroke-width="2" fill="none"/>
+<path d="M172.00 270.00L252.00 150.00" stroke="#b44b08" stroke-width="2.5" stroke-dasharray="6 4"/>
+<circle cx="252.00" cy="150.00" r="6" stroke="#b44b08" stroke-width="2" fill="none"/>
+<path d="M252.00 150.00L332.00 150.00" stroke="#b44b08" stroke-width="2.5" stroke-dasharray="6 4"/>
+<circle cx="332.00" cy="150.00" r="6" stroke="#b44b08" stroke-width="2" fill="none"/>
+<path d="M332.00 150.00L412.00 150.00" stroke="#b44b08" stroke-width="2.5" stroke-dasharray="6 4"/>
+<circle cx="412.00" cy="150.00" r="6" stroke="#b44b08" stroke-width="2" fill="none"/>
+<path d="M412.00 150.00L492.00 150.00" stroke="#b44b08" stroke-width="2.5" stroke-dasharray="6 4"/>
+<circle cx="492.00" cy="150.00" r="6" stroke="#b44b08" stroke-width="2" fill="none"/>
+<path d="M492.00 150.00L612.00 150.00" stroke="#b44b08" stroke-width="2.5" stroke-dasharray="6 4"/>
+<circle cx="612.00" cy="150.00" r="6" stroke="#b44b08" stroke-width="2" fill="none"/>
+<path d="M612.00 150.00L732.00 150.00" stroke="#b44b08" stroke-width="2.5" stroke-dasharray="6 4"/>
+<circle cx="732.00" cy="150.00" r="6" stroke="#b44b08" stroke-width="2" fill="none"/>
+<path d="M732.00 150.00L892.00 150.00" stroke="#b44b08" stroke-width="2.5" stroke-dasharray="6 4"/>
+<circle cx="892.00" cy="150.00" r="6" stroke="#b44b08" stroke-width="2" fill="none"/>
+<text x="403.0" y="244.0" class="num" text-anchor="start">-8 dB  ·  5 ms 2/21  ·  20 ms 7/21</text>
+<path d="M36.00 401.00L924.00 401.00" stroke="#d8d5cc" stroke-width="1.0"/>
+<text x="36.0" y="436.0" class="head" text-anchor="start">CFO RMSE (Hz) on matched trials</text>
+<path d="M92.00 463.00L128.00 463.00" stroke="#006ba6" stroke-width="3.0"/>
+<circle cx="110.00" cy="463.00" r="3" stroke="#006ba6" stroke-width="2" fill="#006ba6"/>
+<text x="138.0" y="468.0" class="note" text-anchor="start">Split-half · 5 ms</text>
+<path d="M303.00 463.00L339.00 463.00" stroke="#b44b08" stroke-width="3.0" stroke-dasharray="6 4"/>
+<circle cx="321.00" cy="463.00" r="6" stroke="#b44b08" stroke-width="2" fill="none"/>
+<text x="349.0" y="468.0" class="note" text-anchor="start">Split-half · 20 ms</text>
+<path d="M547.00 463.00L583.00 463.00" stroke="#00765f" stroke-width="3.0"/>
+<circle cx="565.00" cy="463.00" r="3" stroke="#00765f" stroke-width="2" fill="#00765f"/>
+<text x="593.0" y="468.0" class="note" text-anchor="start">CP · 5 ms</text>
+<path d="M720.00 463.00L756.00 463.00" stroke="#794994" stroke-width="3.0" stroke-dasharray="6 4"/>
+<circle cx="738.00" cy="463.00" r="6" stroke="#794994" stroke-width="2" fill="none"/>
+<text x="766.0" y="468.0" class="note" text-anchor="start">CP · 20 ms</text>
+<path d="M92.00 672.00L892.00 672.00" stroke="#d8d5cc" stroke-width="1.0"/>
+<text x="75.0" y="677.0" class="tick" text-anchor="end">0</text>
+<path d="M92.00 636.00L892.00 636.00" stroke="#d8d5cc" stroke-width="1.0"/>
+<text x="75.0" y="641.0" class="tick" text-anchor="end">500</text>
+<path d="M92.00 600.00L892.00 600.00" stroke="#d8d5cc" stroke-width="1.0"/>
+<text x="75.0" y="605.0" class="tick" text-anchor="end">1000</text>
+<path d="M92.00 564.00L892.00 564.00" stroke="#d8d5cc" stroke-width="1.0"/>
+<text x="75.0" y="569.0" class="tick" text-anchor="end">1500</text>
+<path d="M92.00 528.00L892.00 528.00" stroke="#d8d5cc" stroke-width="1.0"/>
+<text x="75.0" y="533.0" class="tick" text-anchor="end">2000</text>
+<path d="M92.00 492.00L892.00 492.00" stroke="#d8d5cc" stroke-width="1.0"/>
+<text x="75.0" y="497.0" class="tick" text-anchor="end">2500</text>
+<text x="92.0" y="697.0" class="tick" text-anchor="middle">-10</text>
+<text x="172.0" y="697.0" class="tick" text-anchor="middle">-8</text>
+<text x="252.0" y="697.0" class="tick" text-anchor="middle">-6</text>
+<text x="332.0" y="697.0" class="tick" text-anchor="middle">-4</text>
+<text x="412.0" y="697.0" class="tick" text-anchor="middle">-2</text>
+<text x="492.0" y="697.0" class="tick" text-anchor="middle">0</text>
+<text x="612.0" y="697.0" class="tick" text-anchor="middle">3</text>
+<text x="732.0" y="697.0" class="tick" text-anchor="middle">6</text>
+<text x="892.0" y="697.0" class="tick" text-anchor="middle">10</text>
+<text x="492.0" y="723.0" class="note" text-anchor="middle">SNR (dB)</text>
+<circle cx="172.00" cy="501.16" r="3" stroke="#00765f" stroke-width="2" fill="#00765f"/>
+<path d="M172.00 501.16L252.00 508.94" stroke="#00765f" stroke-width="2.5"/>
+<circle cx="252.00" cy="508.94" r="3" stroke="#00765f" stroke-width="2" fill="#00765f"/>
+<path d="M252.00 508.94L332.00 601.57" stroke="#00765f" stroke-width="2.5"/>
+<circle cx="332.00" cy="601.57" r="3" stroke="#00765f" stroke-width="2" fill="#00765f"/>
+<path d="M332.00 601.57L412.00 634.36" stroke="#00765f" stroke-width="2.5"/>
+<circle cx="412.00" cy="634.36" r="3" stroke="#00765f" stroke-width="2" fill="#00765f"/>
+<path d="M412.00 634.36L492.00 638.00" stroke="#00765f" stroke-width="2.5"/>
+<circle cx="492.00" cy="638.00" r="3" stroke="#00765f" stroke-width="2" fill="#00765f"/>
+<path d="M492.00 638.00L612.00 646.25" stroke="#00765f" stroke-width="2.5"/>
+<circle cx="612.00" cy="646.25" r="3" stroke="#00765f" stroke-width="2" fill="#00765f"/>
+<path d="M612.00 646.25L732.00 659.42" stroke="#00765f" stroke-width="2.5"/>
+<circle cx="732.00" cy="659.42" r="3" stroke="#00765f" stroke-width="2" fill="#00765f"/>
+<path d="M732.00 659.42L892.00 662.65" stroke="#00765f" stroke-width="2.5"/>
+<circle cx="892.00" cy="662.65" r="3" stroke="#00765f" stroke-width="2" fill="#00765f"/>
+<circle cx="172.00" cy="579.76" r="6" stroke="#794994" stroke-width="2" fill="none"/>
+<path d="M172.00 579.76L252.00 513.57" stroke="#794994" stroke-width="2.5" stroke-dasharray="6 4"/>
+<circle cx="252.00" cy="513.57" r="6" stroke="#794994" stroke-width="2" fill="none"/>
+<path d="M252.00 513.57L332.00 559.15" stroke="#794994" stroke-width="2.5" stroke-dasharray="6 4"/>
+<circle cx="332.00" cy="559.15" r="6" stroke="#794994" stroke-width="2" fill="none"/>
+<path d="M332.00 559.15L412.00 628.46" stroke="#794994" stroke-width="2.5" stroke-dasharray="6 4"/>
+<circle cx="412.00" cy="628.46" r="6" stroke="#794994" stroke-width="2" fill="none"/>
+<path d="M412.00 628.46L492.00 638.19" stroke="#794994" stroke-width="2.5" stroke-dasharray="6 4"/>
+<circle cx="492.00" cy="638.19" r="6" stroke="#794994" stroke-width="2" fill="none"/>
+<path d="M492.00 638.19L612.00 650.44" stroke="#794994" stroke-width="2.5" stroke-dasharray="6 4"/>
+<circle cx="612.00" cy="650.44" r="6" stroke="#794994" stroke-width="2" fill="none"/>
+<path d="M612.00 650.44L732.00 660.40" stroke="#794994" stroke-width="2.5" stroke-dasharray="6 4"/>
+<circle cx="732.00" cy="660.40" r="6" stroke="#794994" stroke-width="2" fill="none"/>
+<path d="M732.00 660.40L892.00 661.99" stroke="#794994" stroke-width="2.5" stroke-dasharray="6 4"/>
+<circle cx="892.00" cy="661.99" r="6" stroke="#794994" stroke-width="2" fill="none"/>
+<circle cx="172.00" cy="652.88" r="3" stroke="#006ba6" stroke-width="2" fill="#006ba6"/>
+<path d="M172.00 652.88L252.00 627.95" stroke="#006ba6" stroke-width="2.5"/>
+<circle cx="252.00" cy="627.95" r="3" stroke="#006ba6" stroke-width="2" fill="#006ba6"/>
+<path d="M252.00 627.95L332.00 638.53" stroke="#006ba6" stroke-width="2.5"/>
+<circle cx="332.00" cy="638.53" r="3" stroke="#006ba6" stroke-width="2" fill="#006ba6"/>
+<path d="M332.00 638.53L412.00 644.42" stroke="#006ba6" stroke-width="2.5"/>
+<circle cx="412.00" cy="644.42" r="3" stroke="#006ba6" stroke-width="2" fill="#006ba6"/>
+<path d="M412.00 644.42L492.00 649.21" stroke="#006ba6" stroke-width="2.5"/>
+<circle cx="492.00" cy="649.21" r="3" stroke="#006ba6" stroke-width="2" fill="#006ba6"/>
+<path d="M492.00 649.21L612.00 654.73" stroke="#006ba6" stroke-width="2.5"/>
+<circle cx="612.00" cy="654.73" r="3" stroke="#006ba6" stroke-width="2" fill="#006ba6"/>
+<path d="M612.00 654.73L732.00 661.71" stroke="#006ba6" stroke-width="2.5"/>
+<circle cx="732.00" cy="661.71" r="3" stroke="#006ba6" stroke-width="2" fill="#006ba6"/>
+<path d="M732.00 661.71L892.00 664.86" stroke="#006ba6" stroke-width="2.5"/>
+<circle cx="892.00" cy="664.86" r="3" stroke="#006ba6" stroke-width="2" fill="#006ba6"/>
+<circle cx="172.00" cy="626.36" r="6" stroke="#b44b08" stroke-width="2" fill="none"/>
+<path d="M172.00 626.36L252.00 635.59" stroke="#b44b08" stroke-width="2.5" stroke-dasharray="6 4"/>
+<circle cx="252.00" cy="635.59" r="6" stroke="#b44b08" stroke-width="2" fill="none"/>
+<path d="M252.00 635.59L332.00 644.27" stroke="#b44b08" stroke-width="2.5" stroke-dasharray="6 4"/>
+<circle cx="332.00" cy="644.27" r="6" stroke="#b44b08" stroke-width="2" fill="none"/>
+<path d="M332.00 644.27L412.00 645.34" stroke="#b44b08" stroke-width="2.5" stroke-dasharray="6 4"/>
+<circle cx="412.00" cy="645.34" r="6" stroke="#b44b08" stroke-width="2" fill="none"/>
+<path d="M412.00 645.34L492.00 650.68" stroke="#b44b08" stroke-width="2.5" stroke-dasharray="6 4"/>
+<circle cx="492.00" cy="650.68" r="6" stroke="#b44b08" stroke-width="2" fill="none"/>
+<path d="M492.00 650.68L612.00 655.82" stroke="#b44b08" stroke-width="2.5" stroke-dasharray="6 4"/>
+<circle cx="612.00" cy="655.82" r="6" stroke="#b44b08" stroke-width="2" fill="none"/>
+<path d="M612.00 655.82L732.00 662.29" stroke="#b44b08" stroke-width="2.5" stroke-dasharray="6 4"/>
+<circle cx="732.00" cy="662.29" r="6" stroke="#b44b08" stroke-width="2" fill="none"/>
+<path d="M732.00 662.29L892.00 665.99" stroke="#b44b08" stroke-width="2.5" stroke-dasharray="6 4"/>
+<circle cx="892.00" cy="665.99" r="6" stroke="#b44b08" stroke-width="2" fill="none"/>
+<text x="36.0" y="761.0" class="note" text-anchor="start">Held-out noise false alarms  ·  5 ms 0/30 captures  ·  20 ms 0/100 captures</text>
+</svg>

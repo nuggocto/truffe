@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="539" viewBox="0 0 960 539" role="img" aria-labelledby="title desc">
+<title id="title">Multipath recovery in 5 ms captures</title>
+<desc id="desc">Bars count seven paired trials per condition. Exact timing requires the first path. The delay window allows timing error up to the last tap. Known sync tests SSS alone.</desc>
+<rect x="1" y="1" width="958" height="537" rx="14" fill="#fcfcfa" stroke="#d8d5cc" stroke-width="2"/>
+<style>
+text { font: 16px "DejaVu Sans", sans-serif; fill: #203344 }
+.title { font-size: 25px; font-weight: bold }
+.head { font-size: 19px; font-weight: bold }
+.note { fill: #42586a; font-size: 15px }
+.num { font: 15px "DejaVu Sans Mono", monospace }
+.tick { font: 14px "DejaVu Sans Mono", monospace; fill: #42586a }
+</style>
+<text x="36.0" y="44.0" class="title" text-anchor="start">Multipath recovery in 5 ms captures</text>
+<text x="36.0" y="75.0" class="note" text-anchor="start">Hits out of 7 paired trials per group   /   One trial per CFO   /   No equalizer</text>
+<rect x="119.00" y="105.00" width="14.00" height="14.00" rx="2" fill="#006ba6"/>
+<text x="142.0" y="118.0" class="" text-anchor="start">Exact timing PCI</text>
+<rect x="379.00" y="105.00" width="14.00" height="14.00" rx="2" fill="#b44b08"/>
+<text x="402.0" y="118.0" class="" text-anchor="start">Delay-window PCI</text>
+<rect x="639.00" y="105.00" width="14.00" height="14.00" rx="2" fill="#00765f"/>
+<text x="662.0" y="118.0" class="" text-anchor="start">Known-sync SSS</text>
+<text x="48.0" y="389.0" class="tick" text-anchor="end">0</text>
+<path d="M60.00 384.00L924.00 384.00" stroke="#d8d5cc" stroke-width="1.0"/>
+<text x="48.0" y="363.0" class="tick" text-anchor="end">1</text>
+<path d="M60.00 358.00L924.00 358.00" stroke="#d8d5cc" stroke-width="1.0"/>
+<text x="48.0" y="337.0" class="tick" text-anchor="end">2</text>
+<path d="M60.00 332.00L924.00 332.00" stroke="#d8d5cc" stroke-width="1.0"/>
+<text x="48.0" y="311.0" class="tick" text-anchor="end">3</text>
+<path d="M60.00 306.00L924.00 306.00" stroke="#d8d5cc" stroke-width="1.0"/>
+<text x="48.0" y="285.0" class="tick" text-anchor="end">4</text>
+<path d="M60.00 280.00L924.00 280.00" stroke="#d8d5cc" stroke-width="1.0"/>
+<text x="48.0" y="259.0" class="tick" text-anchor="end">5</text>
+<path d="M60.00 254.00L924.00 254.00" stroke="#d8d5cc" stroke-width="1.0"/>
+<text x="48.0" y="233.0" class="tick" text-anchor="end">6</text>
+<path d="M60.00 228.00L924.00 228.00" stroke="#d8d5cc" stroke-width="1.0"/>
+<text x="48.0" y="207.0" class="tick" text-anchor="end">7</text>
+<path d="M60.00 202.00L924.00 202.00" stroke="#d8d5cc" stroke-width="1.0"/>
+<text x="204.0" y="164.0" class="head" text-anchor="middle">Mild 2-tap</text>
+<text x="110.0" y="409.0" class="tick" text-anchor="middle">Clean</text>
+<rect x="78.00" y="202.00" width="18.00" height="182.00" rx="2" fill="#006ba6"/>
+<text x="87.0" y="194.0" class="num" text-anchor="middle">7</text>
+<rect x="101.00" y="202.00" width="18.00" height="182.00" rx="2" fill="#b44b08"/>
+<text x="110.0" y="194.0" class="num" text-anchor="middle">7</text>
+<rect x="124.00" y="202.00" width="18.00" height="182.00" rx="2" fill="#00765f"/>
+<text x="133.0" y="194.0" class="num" text-anchor="middle">7</text>
+<text x="204.0" y="409.0" class="tick" text-anchor="middle">+10 dB</text>
+<rect x="172.00" y="202.00" width="18.00" height="182.00" rx="2" fill="#006ba6"/>
+<text x="181.0" y="194.0" class="num" text-anchor="middle">7</text>
+<rect x="195.00" y="202.00" width="18.00" height="182.00" rx="2" fill="#b44b08"/>
+<text x="204.0" y="194.0" class="num" text-anchor="middle">7</text>
+<rect x="218.00" y="202.00" width="18.00" height="182.00" rx="2" fill="#00765f"/>
+<text x="227.0" y="194.0" class="num" text-anchor="middle">7</text>
+<text x="298.0" y="409.0" class="tick" text-anchor="middle">0 dB</text>
+<rect x="266.00" y="202.00" width="18.00" height="182.00" rx="2" fill="#006ba6"/>
+<text x="275.0" y="194.0" class="num" text-anchor="middle">7</text>
+<rect x="289.00" y="202.00" width="18.00" height="182.00" rx="2" fill="#b44b08"/>
+<text x="298.0" y="194.0" class="num" text-anchor="middle">7</text>
+<rect x="312.00" y="202.00" width="18.00" height="182.00" rx="2" fill="#00765f"/>
+<text x="321.0" y="194.0" class="num" text-anchor="middle">7</text>
+<text x="492.0" y="164.0" class="head" text-anchor="middle">Dense 3-tap</text>
+<path d="M348.00 144.00L348.00 418.00" stroke="#d8d5cc" stroke-width="1.0"/>
+<text x="398.0" y="409.0" class="tick" text-anchor="middle">Clean</text>
+<rect x="366.00" y="384.00" width="18.00" height="0.00" rx="2" fill="#006ba6"/>
+<text x="375.0" y="376.0" class="num" text-anchor="middle">0</text>
+<rect x="389.00" y="202.00" width="18.00" height="182.00" rx="2" fill="#b44b08"/>
+<text x="398.0" y="194.0" class="num" text-anchor="middle">7</text>
+<rect x="412.00" y="202.00" width="18.00" height="182.00" rx="2" fill="#00765f"/>
+<text x="421.0" y="194.0" class="num" text-anchor="middle">7</text>
+<text x="492.0" y="409.0" class="tick" text-anchor="middle">+10 dB</text>
+<rect x="460.00" y="384.00" width="18.00" height="0.00" rx="2" fill="#006ba6"/>
+<text x="469.0" y="376.0" class="num" text-anchor="middle">0</text>
+<rect x="483.00" y="202.00" width="18.00" height="182.00" rx="2" fill="#b44b08"/>
+<text x="492.0" y="194.0" class="num" text-anchor="middle">7</text>
+<rect x="506.00" y="202.00" width="18.00" height="182.00" rx="2" fill="#00765f"/>
+<text x="515.0" y="194.0" class="num" text-anchor="middle">7</text>
+<text x="586.0" y="409.0" class="tick" text-anchor="middle">0 dB</text>
+<rect x="554.00" y="384.00" width="18.00" height="0.00" rx="2" fill="#006ba6"/>
+<text x="563.0" y="376.0" class="num" text-anchor="middle">0</text>
+<rect x="577.00" y="202.00" width="18.00" height="182.00" rx="2" fill="#b44b08"/>
+<text x="586.0" y="194.0" class="num" text-anchor="middle">7</text>
+<rect x="600.00" y="202.00" width="18.00" height="182.00" rx="2" fill="#00765f"/>
+<text x="609.0" y="194.0" class="num" text-anchor="middle">7</text>
+<text x="780.0" y="164.0" class="head" text-anchor="middle">Long-delay 4-tap</text>
+<path d="M636.00 144.00L636.00 418.00" stroke="#d8d5cc" stroke-width="1.0"/>
+<text x="686.0" y="409.0" class="tick" text-anchor="middle">Clean</text>
+<rect x="654.00" y="384.00" width="18.00" height="0.00" rx="2" fill="#006ba6"/>
+<text x="663.0" y="376.0" class="num" text-anchor="middle">0</text>
+<rect x="677.00" y="202.00" width="18.00" height="182.00" rx="2" fill="#b44b08"/>
+<text x="686.0" y="194.0" class="num" text-anchor="middle">7</text>
+<rect x="700.00" y="202.00" width="18.00" height="182.00" rx="2" fill="#00765f"/>
+<text x="709.0" y="194.0" class="num" text-anchor="middle">7</text>
+<text x="780.0" y="409.0" class="tick" text-anchor="middle">+10 dB</text>
+<rect x="748.00" y="384.00" width="18.00" height="0.00" rx="2" fill="#006ba6"/>
+<text x="757.0" y="376.0" class="num" text-anchor="middle">0</text>
+<rect x="771.00" y="202.00" width="18.00" height="182.00" rx="2" fill="#b44b08"/>
+<text x="780.0" y="194.0" class="num" text-anchor="middle">7</text>
+<rect x="794.00" y="202.00" width="18.00" height="182.00" rx="2" fill="#00765f"/>
+<text x="803.0" y="194.0" class="num" text-anchor="middle">7</text>
+<text x="874.0" y="409.0" class="tick" text-anchor="middle">0 dB</text>
+<rect x="842.00" y="384.00" width="18.00" height="0.00" rx="2" fill="#006ba6"/>
+<text x="851.0" y="376.0" class="num" text-anchor="middle">0</text>
+<rect x="865.00" y="306.00" width="18.00" height="78.00" rx="2" fill="#b44b08"/>
+<text x="874.0" y="298.0" class="num" text-anchor="middle">3</text>
+<rect x="888.00" y="202.00" width="18.00" height="182.00" rx="2" fill="#00765f"/>
+<text x="897.0" y="194.0" class="num" text-anchor="middle">7</text>
+<path d="M36.00 439.00L924.00 439.00" stroke="#d8d5cc" stroke-width="1.0"/>
+<text x="36.0" y="472.0" class="" text-anchor="start">At 0 dB the PSS gate (0.15) stopped blind search before SSS on these denser channels</text>
+<text x="36.0" y="505.0" class="num" text-anchor="start">6 taps   7/7 below gate   median 0.095</text>
+<text x="496.0" y="505.0" class="num" text-anchor="start">8 taps   7/7 below gate   median 0.106</text>
+</svg>

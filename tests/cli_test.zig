@@ -454,7 +454,7 @@ test "help flags, invalid options and leading dashes never create output directo
     defer cli.deinit();
     for ([_]Args{ &.{"--help"}, &.{ "generate", "--help" }, &.{ "generate", "-h", "--format", "csv" } }) |args|
         try testing.expect(std.mem.find(u8, try cli.run(args, 0), "generate") != null);
-    try testing.expect(std.mem.find(u8, try cli.run(&.{"--version"}, 0), "truffe") != null);
+    try testing.expectEqualStrings("truffe 0.1.0 (3GPP TS 38.211 / TS 38.213 Release 17 (v17.11.0))\n", try cli.run(&.{"--version"}, 0));
     for ([_]Args{
         &.{"unknown"},
         &.{"detect"},

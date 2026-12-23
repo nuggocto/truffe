@@ -10,6 +10,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    truffe_mod.addAnonymousImport("package", .{ .root_source_file = b.path("build.zig.zon") });
     truffe_mod.addAnonymousImport("sync_vectors", .{ .root_source_file = b.path("fixtures/reference/sync_vectors.json") });
 
     const exe_mod = b.createModule(.{
@@ -121,6 +122,7 @@ pub fn build(b: *std.Build) void {
     b.step("fixtures", "Regenerate independent fixtures").dependOn(&regenerate.step);
 
     const verify = b.addRunArtifact(fixture_tool);
+    verify.has_side_effects = true;
     verify.setCwd(b.path("."));
     verify.addArg("--check");
     b.step("fixtures:check", "Check independent fixtures without writing").dependOn(&verify.step);
@@ -151,6 +153,31 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_exe_tests.step);
     test_step.dependOn(&b.addRunArtifact(convert_tests).step);
     test_step.dependOn(&b.addRunArtifact(real_world_tests).step);
+
+    const plots_mod = b.createModule(.{
+        .root_source_file = b.path("tools/generate_plots.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "truffe", .module = truffe_mod }},
+    });
+    plots_mod.addAnonymousImport("snapshot", .{ .root_source_file = b.path("docs/plots/benchmark_snapshot.zon") });
+    plots_mod.addAnonymousImport("telemetry", .{
+        .root_source_file = b.path("src/tui/telemetry.zig"),
+        .imports = &.{.{ .name = "truffe", .module = truffe_mod }},
+    });
+    const plots = b.addExecutable(.{ .name = "generate_plots", .root_module = plots_mod });
+    check_step.dependOn(&plots.step);
+
+    const write_plots = b.addRunArtifact(plots);
+    write_plots.setCwd(b.path("."));
+    write_plots.has_side_effects = true;
+    b.step("plots", "Regenerate the release plots").dependOn(&write_plots.step);
+
+    const check_plots = b.addRunArtifact(plots);
+    check_plots.setCwd(b.path("."));
+    check_plots.addArg("--check");
+    check_plots.has_side_effects = true;
+    b.step("plots:check", "Check the release plots without writing").dependOn(&check_plots.step);
 
     const enable_tui = b.option(bool, "tui", "Build and check the optional terminal UI") orelse false;
     const tui_step = b.step("tui", "Install truffe-tui");
