@@ -10,6 +10,8 @@
         "build.zig",
         "build.zig.zon",
         "src",
+        "fixtures",
+        "scripts",
         "LICENSE",
         "README.md",
     },

@@ -10,6 +10,8 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    truffe_mod.addAnonymousImport("sync_vectors", .{ .root_source_file = b.path("fixtures/reference/sync_vectors.json") });
+
     const exe_mod = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
         .target = target,
@@ -55,7 +57,17 @@ pub fn build(b: *std.Build) void {
     const run_mod_tests = b.addRunArtifact(mod_tests);
     const run_exe_tests = b.addRunArtifact(exe_tests);
 
-    const test_step = b.step("test", "Run unit tests");
+    const verify_fixtures = b.addSystemCommand(&.{"python3"});
+    verify_fixtures.addFileArg(b.path("scripts/generate_independent_fixtures.py"));
+    verify_fixtures.addArg("--check");
+
+    const cli_tests = b.addSystemCommand(&.{"python3"});
+    cli_tests.addFileArg(b.path("scripts/test_cli.py"));
+    cli_tests.addArtifactArg(exe);
+
+    const test_step = b.step("test", "Run unit and CLI tests and verify independent fixtures");
+    test_step.dependOn(&verify_fixtures.step);
+    test_step.dependOn(&cli_tests.step);
     test_step.dependOn(&run_mod_tests.step);
     test_step.dependOn(&run_exe_tests.step);
 }

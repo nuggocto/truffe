@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "sample_count": 548,
+  "expected": {
+    "sample_index": 36,
+    "n_id_2": 0
+  }
+}

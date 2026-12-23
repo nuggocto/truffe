@@ -1,6 +1,10 @@
 const std = @import("std");
 const Io = std.Io;
 const truffe = @import("truffe");
+const manifest = truffe.manifest;
+const detector = truffe.pss_detector;
+const Allocator = std.mem.Allocator;
+const eql = std.mem.eql;
 
 const Command = enum {
     generate,
@@ -11,14 +15,14 @@ const Command = enum {
     version,
 
     fn parse(arg: []const u8) ?Command {
-        if (std.mem.eql(u8, arg, "generate")) return .generate;
-        if (std.mem.eql(u8, arg, "detect")) return .detect;
-        if (std.mem.eql(u8, arg, "inspect")) return .inspect;
-        if (std.mem.eql(u8, arg, "compare")) return .compare;
-        if (std.mem.eql(u8, arg, "help") or std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "--help")) {
+        if (eql(u8, arg, "generate")) return .generate;
+        if (eql(u8, arg, "detect")) return .detect;
+        if (eql(u8, arg, "inspect")) return .inspect;
+        if (eql(u8, arg, "compare")) return .compare;
+        if (eql(u8, arg, "help") or eql(u8, arg, "-h") or eql(u8, arg, "--help")) {
             return .help;
         }
-        if (std.mem.eql(u8, arg, "-V") or std.mem.eql(u8, arg, "--version")) {
+        if (eql(u8, arg, "-V") or eql(u8, arg, "--version")) {
             return .version;
         }
         return null;
@@ -26,67 +30,212 @@ const Command = enum {
 };
 
 const usage_text =
-    \\Usage: truffe <command> [options]
+    \\Usage: truffe <command> [arguments] [--format json|csv]
     \\
-    \\Offline 5G NR synchronization-signal receiver.
+    \\  generate NEW_DIR    Write capture.json, samples.cf32 and truth.json
+    \\  detect CAPTURE      Search capture.json for zero-CFO PSS peaks
+    \\  inspect CAPTURE     Check capture.json and measure the signal
+    \\  compare TRUTH DETECTION   Evaluate a JSON detection report against truth.json
     \\
-    \\Commands:
-    \\  generate   Generate synthetic I/Q captures and evaluator truth manifests
-    \\  detect     Search an I/Q capture for PSS/SSS and candidate PCIs
-    \\  inspect    Inspect a capture manifest and signal statistics
-    \\  compare    Evaluate detector output against ground-truth manifests
+    \\Generation options
+    \\  --kind pss|silence|impulse|tone   Default pss
+    \\  --samples COUNT                   Default 8192
+    \\  --start INDEX                     Useful PSS start or impulse index (4096)
+    \\  --n-id-2 ID                       PSS identity 0, 1 or 2 (1)
+    \\  --gain-re REAL --gain-im IMAG     PSS gain (0.5 + 0.25j)
+    \\  --tone-bin BIN                    Signed 15 kHz bin (1)
     \\
-    \\Options:
-    \\  -h, --help      Show this help message
-    \\  -V, --version   Show version and pinned 3GPP edition
+    \\Reports go to stdout as JSON by default. Use -h or --help for help,
+    \\or -V or --version for the Truffe version and standards.
     \\
 ;
+
+const Options = struct {
+    format: manifest.Format = .json,
+    count: usize = 8192,
+    kind: Kind = .pss,
+    start: ?usize = null,
+    n_id_2: ?u8 = null,
+    gain_re: ?f64 = null,
+    gain_im: ?f64 = null,
+    tone_bin: ?isize = null,
+
+    const Kind = enum { pss, silence, impulse, tone };
+
+    fn parse(args: []const []const u8, command: Command) !Options {
+        if (args.len % 2 != 0) return error.MissingOptionValue;
+        var options: Options = .{};
+        var i: usize = 0;
+        while (i < args.len) : (i += 2) {
+            const key = args[i];
+            const value = args[i + 1];
+            if (eql(u8, key, "--format")) {
+                options.format = std.meta.stringToEnum(manifest.Format, value) orelse return error.InvalidFormat;
+            } else if (command != .generate) {
+                return error.UnknownOption;
+            } else if (eql(u8, key, "--kind")) {
+                options.kind = std.meta.stringToEnum(Kind, value) orelse return error.InvalidKind;
+            } else if (eql(u8, key, "--samples")) {
+                options.count = try std.fmt.parseInt(usize, value, 10);
+            } else if (eql(u8, key, "--start")) {
+                options.start = try std.fmt.parseInt(usize, value, 10);
+            } else if (eql(u8, key, "--n-id-2")) {
+                options.n_id_2 = try std.fmt.parseInt(u8, value, 10);
+            } else if (eql(u8, key, "--gain-re")) {
+                options.gain_re = try std.fmt.parseFloat(f64, value);
+            } else if (eql(u8, key, "--gain-im")) {
+                options.gain_im = try std.fmt.parseFloat(f64, value);
+            } else if (eql(u8, key, "--tone-bin")) {
+                options.tone_bin = try std.fmt.parseInt(isize, value, 10);
+            } else return error.UnknownOption;
+        }
+        const kind = options.kind;
+        if (kind != .pss and (options.n_id_2 != null or options.gain_re != null or options.gain_im != null))
+            return error.UnexpectedPssOption;
+        if (kind != .pss and kind != .impulse and options.start != null) return error.UnexpectedStart;
+        if (kind != .tone and options.tone_bin != null) return error.UnexpectedToneBin;
+        return options;
+    }
+
+    fn waveform(self: Options) truffe.generator.Waveform {
+        return switch (self.kind) {
+            .pss => .{ .pss = .{
+                .pss_useful_start = self.start orelse 4096,
+                .n_id_2 = self.n_id_2 orelse 1,
+                .gain = .{ .re = self.gain_re orelse 0.5, .im = self.gain_im orelse 0.25 },
+            } },
+            .silence => .silence,
+            .impulse => .{ .impulse = self.start orelse 4096 },
+            .tone => .{ .tone = self.tone_bin orelse 1 },
+        };
+    }
+};
+
+fn readJson(comptime T: type, arena: Allocator, io: Io, path: []const u8) !T {
+    const bytes = try Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(64 * 1024));
+    return std.json.parseFromSliceLeaky(T, arena, bytes, .{});
+}
+
+fn loadSamples(arena: Allocator, io: Io, path: []const u8) ![]const truffe.Complex {
+    const capture = try readJson(manifest.CaptureManifest, arena, io, path);
+    try capture.validate();
+    const dir = try Io.Dir.cwd().openDir(io, Io.Dir.path.dirname(path) orelse ".", .{});
+    defer dir.close(io);
+    const file = try dir.openFile(io, capture.iq_file, .{ .follow_symlinks = false });
+    defer file.close(io);
+
+    const count = try truffe.iq.sampleCount(try file.length(io));
+    if (count != capture.sample_count) return error.SampleCountMismatch;
+    const bytes = try arena.alloc(u8, count * truffe.iq.pair_bytes);
+    if (try file.readPositionalAll(io, bytes, 0) != bytes.len) return error.TruncatedSamplePair;
+    const samples = try arena.alloc(truffe.Complex, count);
+    try truffe.iq.decode(bytes, samples);
+    return samples;
+}
+
+fn generate(arena: Allocator, io: Io, path: []const u8, options: Options) !manifest.CaptureManifest {
+    const capture = manifest.CaptureManifest.init(options.count);
+    try capture.validate();
+    const waveform = options.waveform();
+    const samples = try arena.alloc(truffe.Complex, options.count);
+    try truffe.generator.generate(waveform, samples);
+    const bytes = try arena.alloc(u8, options.count * truffe.iq.pair_bytes);
+    try truffe.iq.encode(samples, bytes);
+
+    const truth: manifest.TruthManifest = .{
+        .schema_version = manifest.schema_version,
+        .sample_count = options.count,
+        .expected = switch (waveform) {
+            .pss => |burst| .{ .sample_index = burst.pss_useful_start, .n_id_2 = burst.n_id_2 },
+            else => null,
+        },
+    };
+
+    try Io.Dir.cwd().createDir(io, path, .default_dir);
+    const dir = try Io.Dir.cwd().openDir(io, path, .{});
+    defer dir.close(io);
+    try dir.writeFile(io, .{ .sub_path = capture.iq_file, .data = bytes });
+    try dir.writeFile(io, .{ .sub_path = "truth.json", .data = try std.json.Stringify.valueAlloc(arena, truth, .{}) });
+    try dir.writeFile(io, .{ .sub_path = "capture.json", .data = try std.json.Stringify.valueAlloc(arena, capture, .{}) });
+    return capture;
+}
+
+fn run(arena: Allocator, io: Io, stdout: *Io.Writer, command: Command, paths: []const []const u8, options: Options) !void {
+    switch (command) {
+        .generate => try manifest.writeReport(stdout, options.format, try generate(arena, io, paths[0], options)),
+        .inspect => {
+            const samples = try loadSamples(arena, io, paths[0]);
+            try manifest.writeReport(stdout, options.format, manifest.Inspection.inspect(samples));
+        },
+        .detect => {
+            const samples = try loadSamples(arena, io, paths[0]);
+            var templates: truffe.nr_sync.PssTemplates = undefined;
+            templates.init();
+            const scratch = try arena.alloc(detector.Candidate, detector.windowCount(samples.len));
+            var out: [detector.max_candidates]detector.Candidate = undefined;
+            const report: manifest.DetectionReport = .{
+                .schema_version = manifest.schema_version,
+                .sample_count = samples.len,
+                .candidates = try detector.detect(samples, &templates, scratch, &out),
+            };
+            try manifest.writeReport(stdout, options.format, report);
+        },
+        .compare => {
+            const truth = try readJson(manifest.TruthManifest, arena, io, paths[0]);
+            const detection = try readJson(manifest.DetectionReport, arena, io, paths[1]);
+            try manifest.writeReport(stdout, options.format, try truffe.compare.evaluate(truth, detection));
+        },
+        .help => try stdout.writeAll(usage_text),
+        .version => try stdout.print("truffe {s} ({s})\n", .{ truffe.version, truffe.spec_edition }),
+    }
+}
+
+fn usageError(stderr: *Io.Writer, detail: []const u8) !u8 {
+    try stderr.print("truffe: {s}. See truffe --help\n", .{detail});
+    try stderr.flush();
+    return 2;
+}
 
 pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
-    const io = init.io;
-
-    var stdout_buf: [1024]u8 = undefined;
-    var stdout_file_writer: Io.File.Writer = .init(.stdout(), io, &stdout_buf);
-    const stdout = &stdout_file_writer.interface;
-
+    var stdout_buf: [4096]u8 = undefined;
+    var stdout: Io.File.Writer = .init(.stdout(), init.io, &stdout_buf);
     var stderr_buf: [1024]u8 = undefined;
-    var stderr_file_writer: Io.File.Writer = .init(.stderr(), io, &stderr_buf);
-    const stderr = &stderr_file_writer.interface;
+    var stderr: Io.File.Writer = .init(.stderr(), init.io, &stderr_buf);
 
-    if (args.len < 2) {
-        try stdout.writeAll(usage_text);
-        try stdout.flush();
+    const rest = args[@min(2, args.len)..];
+    const command = Command.parse(if (args.len > 1) args[1] else "--help") orelse
+        return usageError(&stderr.interface, "unknown command");
+    if (rest.len == 1 and (eql(u8, rest[0], "--help") or eql(u8, rest[0], "-h"))) {
+        try stdout.interface.writeAll(usage_text);
+        try stdout.interface.flush();
         return 0;
     }
-
-    const command = Command.parse(args[1]) orelse {
-        try stderr.print("truffe: unknown command '{s}'\n\n{s}", .{ args[1], usage_text });
-        try stderr.flush();
-        return 2;
+    const path_count: usize = switch (command) {
+        .generate, .inspect, .detect => 1,
+        .compare => 2,
+        .help, .version => 0,
     };
-
-    switch (command) {
-        .help => {
-            try stdout.writeAll(usage_text);
-            try stdout.flush();
-            return 0;
-        },
-        .version => {
-            try stdout.print("truffe {s} ({s})\n", .{ truffe.version, truffe.spec_edition });
-            try stdout.flush();
-            return 0;
-        },
-        .generate, .detect, .inspect, .compare => {
-            try stderr.print("truffe: '{s}' is not implemented yet\n", .{args[1]});
-            try stderr.flush();
-            return 1;
-        },
+    if (rest.len < path_count) return usageError(&stderr.interface, "missing path");
+    for (rest[0..path_count]) |path| {
+        if (std.mem.startsWith(u8, path, "--")) return usageError(&stderr.interface, "expected path before options");
     }
+    const options = Options.parse(rest[path_count..], command) catch |err|
+        return usageError(&stderr.interface, @errorName(err));
+
+    run(arena, init.io, &stdout.interface, command, rest[0..path_count], options) catch |err| {
+        try stderr.interface.print("truffe: {s}", .{@tagName(command)});
+        for (rest[0..path_count]) |path| try stderr.interface.print(" {s}", .{path});
+        try stderr.interface.print(": {s}\n", .{@errorName(err)});
+        try stderr.interface.flush();
+        return 1;
+    };
+    try stdout.interface.flush();
+    return 0;
 }
 
-test "Command.parse recognizes planned CLI commands and flags" {
+test "Command.parse recognizes CLI commands and flags" {
     try std.testing.expectEqual(@as(?Command, .generate), Command.parse("generate"));
     try std.testing.expectEqual(@as(?Command, .detect), Command.parse("detect"));
     try std.testing.expectEqual(@as(?Command, .inspect), Command.parse("inspect"));

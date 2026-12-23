@@ -3,6 +3,15 @@
 
 const std = @import("std");
 
+pub const Complex = @import("complex.zig").Complex;
+pub const dft = @import("dft.zig");
+pub const nr_sync = @import("nr_sync.zig");
+pub const iq = @import("iq.zig");
+pub const generator = @import("generator.zig");
+pub const pss_detector = @import("pss_detector.zig");
+pub const manifest = @import("manifest.zig");
+pub const compare = @import("compare.zig");
+
 pub const version = "0.0.0";
 pub const spec_edition = "3GPP TS 38.211 / TS 38.213 Release 17 (v17.11.0)";
 
@@ -92,4 +101,15 @@ test "computePci maps valid cell-ID pairs and rejects out-of-range inputs" {
 
     try std.testing.expectError(error.InvalidCellId, computePci(336, 0));
     try std.testing.expectError(error.InvalidCellId, computePci(0, 3));
+}
+
+test {
+    _ = Complex;
+    _ = dft;
+    _ = nr_sync;
+    _ = iq;
+    _ = generator;
+    _ = pss_detector;
+    _ = manifest;
+    _ = compare;
 }
