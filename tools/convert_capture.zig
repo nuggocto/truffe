@@ -135,11 +135,16 @@ fn checkMetadata(dir: Io.Dir, io: Io, arena: std.mem.Allocator, path: []const u8
 
     // Trimmed SigMF recordings can retain the original core:length.
     const Metadata = struct {
-        global: struct { @"core:datatype": []const u8, @"core:sample_rate": f64 },
+        global: struct {
+            @"core:datatype": []const u8,
+            @"core:sample_rate": f64,
+            @"core:num_channels": u32 = 1,
+        },
     };
     const meta = try std.json.parseFromSliceLeaky(Metadata, arena, bytes, .{ .ignore_unknown_fields = true });
     if (!std.mem.eql(u8, meta.global.@"core:datatype", @tagName(options.format))) return error.FormatMismatch;
     if (meta.global.@"core:sample_rate" != @as(f64, @floatFromInt(options.rate_hz))) return error.RateMismatch;
+    if (meta.global.@"core:num_channels" != 1) return error.UnsupportedChannelCount;
 }
 
 fn mix(samples: []Complex, offset: usize, shift: f64, rate: f64) void {
@@ -205,7 +210,16 @@ const Decimator = struct {
     }
 };
 
-fn stream(io: Io, input: Io.File, output: Io.File, options: Options, length: usize) !usize {
+fn stream(
+    io: Io,
+    input: Io.File,
+    output: Io.File,
+    options: Options,
+    length: usize,
+    source: []const u8,
+    destination: []const u8,
+    failed_path: ?*[]const u8,
+) !usize {
     var bytes: [chunk_bytes]u8 = undefined;
     var buffer: [chunk_bytes / 4 + 3 * max_delay]Complex = undefined;
     const width = options.format.pairBytes();
@@ -215,6 +229,7 @@ fn stream(io: Io, input: Io.File, output: Io.File, options: Options, length: usi
     while (offset < length) {
         const count = @min(bytes.len / width, length - offset);
         const raw = bytes[0 .. count * width];
+        if (failed_path) |p| p.* = source;
         if (try input.readPositionalAll(io, raw, (options.start + offset) * width) != raw.len)
             return error.TruncatedSamplePair;
 
@@ -225,6 +240,7 @@ fn stream(io: Io, input: Io.File, output: Io.File, options: Options, length: usi
 
         var result = fir.process(&buffer, count, offset == length);
         written += result.len;
+        if (failed_path) |p| p.* = destination;
         while (result.len > 0) {
             const chunk = result[0..@min(iq.chunk_samples, result.len)];
             const encoded = bytes[0 .. chunk.len * iq.pair_bytes];
@@ -236,12 +252,25 @@ fn stream(io: Io, input: Io.File, output: Io.File, options: Options, length: usi
     return written;
 }
 
-fn convert(dir: Io.Dir, io: Io, arena: std.mem.Allocator, source: []const u8, destination: []const u8, options: Options) !Capture {
+fn convert(
+    dir: Io.Dir,
+    io: Io,
+    arena: std.mem.Allocator,
+    source: []const u8,
+    destination: []const u8,
+    options: Options,
+    failed_path: ?*[]const u8,
+) !Capture {
+    if (failed_path) |p| p.* = source;
     const input = try openRegular(dir, io, source);
     defer input.close(io);
     const length = try options.sliceLength(try input.length(io));
-    if (options.meta) |path| try checkMetadata(dir, io, arena, path, options);
+    if (options.meta) |path| {
+        if (failed_path) |p| p.* = path;
+        try checkMetadata(dir, io, arena, path, options);
+    }
 
+    if (failed_path) |p| p.* = destination;
     try dir.createDir(io, destination, .default_dir);
     errdefer dir.deleteDir(io, destination) catch {};
     const out = try dir.openDir(io, destination, .{});
@@ -249,7 +278,9 @@ fn convert(dir: Io.Dir, io: Io, arena: std.mem.Allocator, source: []const u8, de
     const file = try out.createFile(io, "samples.cf32", .{});
     errdefer out.deleteFile(io, "samples.cf32") catch {};
     defer file.close(io);
-    const capture = Capture.init(try stream(io, input, file, options, length));
+    const written = try stream(io, input, file, options, length, source, destination, failed_path);
+    const capture = Capture.init(written);
+    if (failed_path) |p| p.* = destination;
     errdefer out.deleteFile(io, "capture.json") catch {};
     try out.writeFile(io, .{ .sub_path = "capture.json", .data = try std.json.Stringify.valueAlloc(arena, capture, .{}) });
     return capture;
@@ -270,8 +301,9 @@ pub fn main(init: std.process.Init) !u8 {
         std.debug.print("convert_capture: {s}\n{s}", .{ @errorName(err), usage });
         return 2;
     };
-    const capture = convert(.cwd(), init.io, arena, args[0], args[1], options) catch |err| {
-        std.debug.print("convert_capture: {s}: {s}\n", .{ args[0], @errorName(err) });
+    var failed_path: []const u8 = args[0];
+    const capture = convert(.cwd(), init.io, arena, args[0], args[1], options, &failed_path) catch |err| {
+        std.debug.print("convert_capture: {s}: {s}\n", .{ failed_path, @errorName(err) });
         return 1;
     };
     var buffer: [512]u8 = undefined;
@@ -323,15 +355,37 @@ test "SigMF checks rate and format while the physical file bounds the unfiltered
     const data = [_]u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128, 63, 0, 0, 128, 191 };
     try tmp.dir.writeFile(io, .{ .sub_path = "input", .data = &data });
     var options: Options = .{ .format = .ci32_le, .rate_hz = output_rate, .start = 1, .count = 1, .meta = "meta" };
-    try testing.expectError(error.FormatMismatch, convert(tmp.dir, io, arena.allocator(), "input", "out", options));
+    var failed: []const u8 = "";
+    try testing.expectError(error.FormatMismatch, convert(tmp.dir, io, arena.allocator(), "input", "out", options, &failed));
+    try testing.expectEqualStrings("meta", failed);
     options.format = .cf32_le;
     options.rate_hz *= 2;
-    try testing.expectError(error.RateMismatch, convert(tmp.dir, io, arena.allocator(), "input", "out", options));
+    try testing.expectError(error.RateMismatch, convert(tmp.dir, io, arena.allocator(), "input", "out", options, &failed));
     options.rate_hz = output_rate;
-    const capture = try convert(tmp.dir, io, arena.allocator(), "input", "out", options);
+
+    for ([_][]const u8{
+        \\{"global":{"core:datatype":"cf32_le","core:sample_rate":7680000.0,"core:num_channels":2}}
+        ,
+        \\{"global":{"core:datatype":"cf32_le","core:sample_rate":7680000.0,"core:num_channels":0}}
+    }) |bad_meta| {
+        try tmp.dir.writeFile(io, .{ .sub_path = "bad_meta", .data = bad_meta });
+        options.meta = "bad_meta";
+        try testing.expectError(error.UnsupportedChannelCount, convert(tmp.dir, io, arena.allocator(), "input", "out", options, &failed));
+        try testing.expectEqualStrings("bad_meta", failed);
+    }
+
+    options.meta = "missing_meta";
+    try testing.expectError(error.FileNotFound, convert(tmp.dir, io, arena.allocator(), "input", "out", options, &failed));
+    try testing.expectEqualStrings("missing_meta", failed);
+
+    options.meta = "meta";
+    const capture = try convert(tmp.dir, io, arena.allocator(), "input", "out", options, &failed);
     try testing.expectEqual(1, capture.sample_count);
     const bytes = try tmp.dir.readFileAlloc(io, "out/samples.cf32", arena.allocator(), .limited(32));
     try testing.expectEqualSlices(u8, data[8..], bytes);
+
+    try testing.expectError(error.PathAlreadyExists, convert(tmp.dir, io, arena.allocator(), "input", "out", options, &failed));
+    try testing.expectEqualStrings("out", failed);
 }
 
 test "either sign of SSB offset mixes to DC with phase continuous across reads" {
@@ -430,7 +484,7 @@ test "a shifted 23.04 MS/s ci16 recording recovers PCI, useful start and residua
         .rate_hz = 23_040_000,
         .shift_hz = shift,
         .start = 7,
-    });
+    }, null);
     try testing.expectEqual(8192, capture.sample_count);
     const file = try tmp.dir.openFile(io, "converted/samples.cf32", .{});
     defer file.close(io);

@@ -671,7 +671,8 @@ Each little-endian pair is I followed by Q. It scales signed `ci16_le` by
 - `--start-sample` (default 0) and `--max-samples` (default the remainder)
   select a nonempty interval in complex **source** samples. A requested
   length beyond EOF or output over 2,097,152 samples is an error.
-- `--sigmf-meta PATH` checks `global.core:datatype` and `global.core:sample_rate`
+- `--sigmf-meta PATH` checks `global.core:datatype`, `global.core:sample_rate`,
+  and single-channel `global.core:num_channels` (defaulting to 1 when omitted)
   against the flags in up to 64 KiB of JSON. Annotations never enter the
   detector. The converter uses the data file size for length.
 - `--shift-hz` is the SSB reference frequency minus the recording center.
