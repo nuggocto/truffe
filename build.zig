@@ -151,4 +151,47 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_exe_tests.step);
     test_step.dependOn(&b.addRunArtifact(convert_tests).step);
     test_step.dependOn(&b.addRunArtifact(real_world_tests).step);
+
+    const enable_tui = b.option(bool, "tui", "Build and check the optional terminal UI") orelse false;
+    const tui_step = b.step("tui", "Install truffe-tui");
+    const demo_step = b.step("demo", "Explore the offline NR receiver");
+
+    // Resolving a lazy package during configuration would fetch it even for headless steps.
+    if (!enable_tui) {
+        for ([_]*std.Build.Step{ tui_step, demo_step }) |step| {
+            const forward = b.addRunFile(.zig_exe);
+            forward.addArgs(&.{ "build", step.name, "-Dtui=true", b.fmt("-Doptimize={t}", .{optimize}) });
+            if (!target.query.isNative()) {
+                const triple = target.query.zigTriple(b.graph.arena) catch @panic("out of memory");
+                forward.addArg(b.fmt("-Dtarget={s}", .{triple}));
+            }
+            if (step == demo_step) {
+                forward.addArg("--");
+                forward.addPassthruArgs();
+            }
+            step.dependOn(&forward.step);
+        }
+        return;
+    }
+
+    const vaxis = b.lazyDependency("vaxis", .{ .target = target, .optimize = optimize }) orelse return;
+    const tui_mod = b.createModule(.{
+        .root_source_file = b.path("src/tui/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "truffe", .module = truffe_mod },
+            .{ .name = "vaxis", .module = vaxis.module("vaxis") },
+        },
+    });
+    const tui = b.addExecutable(.{ .name = "truffe-tui", .root_module = tui_mod });
+    tui_step.dependOn(&b.addInstallArtifact(tui, .{}).step);
+    const demo = b.addRunArtifact(tui);
+    demo.addPassthruArgs();
+    demo_step.dependOn(&demo.step);
+
+    const tui_tests = b.addTest(.{ .root_module = tui_mod });
+    check_step.dependOn(&tui.step);
+    check_step.dependOn(&tui_tests.step);
+    test_step.dependOn(&b.addRunArtifact(tui_tests).step);
 }

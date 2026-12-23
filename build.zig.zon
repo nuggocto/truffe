@@ -4,7 +4,13 @@
     .fingerprint = 0xbca7e3112b94885b, // Changing this has security and trust implications.
     .minimum_zig_version = "0.17.1",
 
-    .dependencies = .{},
+    .dependencies = .{
+        .vaxis = .{
+            .url = "git+https://github.com/rockorager/libvaxis.git#1ebf5ebd664995b8d4f032e3ec88d17bca856c60",
+            .hash = "vaxis-0.6.0-BWNV_FpkEQAQq-TDOxxS0t_V-Ee_9zobVWRIREyioVwK",
+            .lazy = true,
+        },
+    },
 
     .paths = .{
         "build.zig",

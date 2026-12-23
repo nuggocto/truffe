@@ -177,49 +177,8 @@ const Options = struct {
     }
 };
 
-const max_json_bytes: usize = 64 * 1024;
-
-fn readJson(comptime T: type, arena: Allocator, io: Io, path: []const u8) !T {
-    const stat = try Io.Dir.cwd().statFile(io, path, .{});
-    if (stat.kind != .file) return error.NotRegularFile;
-    if (stat.size > max_json_bytes) return error.StreamTooLong;
-
-    // Limit is exclusive in Zig's reader, so allow one extra byte to make 64 KiB inclusive.
-    const bytes = try Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(max_json_bytes + 1));
-    return std.json.parseFromSliceLeaky(T, arena, bytes, .{ .ignore_unknown_fields = false });
-}
-
-const CaptureFile = struct { file: Io.File, count: usize };
-
-fn openCapture(arena: Allocator, io: Io, path: []const u8) !CaptureFile {
-    const capture = try readJson(manifest.CaptureManifest, arena, io, path);
-    try capture.validate();
-    const dir = try Io.Dir.cwd().openDir(io, Io.Dir.path.dirname(path) orelse ".", .{});
-    defer dir.close(io);
-
-    // Reject FIFOs, symlinks and non-regular files before openFile can block.
-    const stat = try dir.statFile(io, capture.iq_file, .{ .follow_symlinks = false });
-    if (stat.kind != .file) return error.NotRegularFile;
-
-    const file = try dir.openFile(io, capture.iq_file, .{ .follow_symlinks = false });
-    errdefer file.close(io);
-    if ((try file.stat(io)).kind != .file) return error.NotRegularFile;
-
-    const count = try truffe.iq.sampleCount(try file.length(io));
-    if (count != capture.sample_count) return error.SampleCountMismatch;
-    return .{ .file = file, .count = count };
-}
-
-fn loadSamples(arena: Allocator, io: Io, path: []const u8) ![]const truffe.Complex {
-    const capture = try openCapture(arena, io, path);
-    defer capture.file.close(io);
-    const samples = try arena.alloc(truffe.Complex, capture.count);
-    try truffe.iq.readSamples(capture.file, io, 0, samples);
-    return samples;
-}
-
 fn inspect(arena: Allocator, io: Io, path: []const u8) !manifest.Inspection {
-    const capture = try openCapture(arena, io, path);
+    const capture = try truffe.capture_io.openCapture(arena, io, path);
     defer capture.file.close(io);
     var buffer: [truffe.iq.chunk_samples]truffe.Complex = undefined;
     var accumulator: manifest.Inspection.Accumulator = .{};
@@ -274,7 +233,7 @@ fn run(arena: Allocator, io: Io, stdout: *Io.Writer, command: Command, paths: []
         .generate => try manifest.writeReport(stdout, options.format, try generate(arena, io, paths[0], options)),
         .inspect => try manifest.writeReport(stdout, options.format, try inspect(arena, io, paths[0])),
         .detect => {
-            const samples = try loadSamples(arena, io, paths[0]);
+            const samples = try truffe.capture_io.loadSamples(arena, io, paths[0]);
             const templates = try arena.create(truffe.nr_sync.PssTemplates);
             templates.init();
             const correlator = try arena.create(detector.FftCorrelator);
@@ -289,8 +248,8 @@ fn run(arena: Allocator, io: Io, stdout: *Io.Writer, command: Command, paths: []
             try manifest.writeReport(stdout, options.format, report);
         },
         .compare => {
-            const truth = try readJson(manifest.TruthManifest, arena, io, paths[0]);
-            const detection = try readJson(manifest.DetectionReport, arena, io, paths[1]);
+            const truth = try truffe.capture_io.loadTruth(arena, io, paths[0]);
+            const detection = try truffe.capture_io.readJson(manifest.DetectionReport, arena, io, paths[1]);
             const result = try truffe.compare.evaluateWithTolerance(truth, detection, options.timing_tolerance);
             try manifest.writeReport(stdout, options.format, result);
         },

@@ -58,6 +58,68 @@ mise run ci                # run fmt:check, check, test, and build:safe
 
 Always report the exact optimize mode alongside any timing or CPU benchmark.
 
+## Explore the receiver with Rabasse
+
+Run `mise run demo` in a Linux terminal. At 110 × 32 cells the demo shows
+Rabasse, the PSS trace, frequency search, SSS scores and candidate together.
+The smaller layouts give priority to the evidence and decision.
+
+```sh
+zig build demo                            # interactive, debug
+zig build tui                             # install zig-out/bin/truffe-tui, debug
+mise run demo -- --scenario 3             # interactive, safe
+mise run tui                              # install the safe build
+mise run test:tui                         # include the TUI in the debug tests
+zig build check -Dtui=true                # compile all targets including the TUI
+zig build test -Dtui=true -Doptimize=safe # run all tests in safe mode
+
+fixture=fixtures/independent/pci127_ssb_idx4096
+zig-out/bin/truffe-tui --capture "$fixture/capture.json" --truth "$fixture/truth.json"
+zig-out/bin/truffe-tui --scenario 4 --once
+zig-out/bin/truffe-tui --scenario 2 --theme light --tick 34 --cols 110 --rows 32 \
+  --snapshot-html convergence.html
+```
+
+The two Zig shortcuts enable `-Dtui=true` for their own builds. The first
+TUI build needs the pinned libvaxis and uucode packages. The ordinary
+`zig build`, `check`, `test` and `mise run ci` paths stay dependency-free.
+See the [terminal demo decision](decisions/0006-optional-vaxis-tui.md).
+
+| Key | Generated capture | Expected observation |
+| --- | --- | --- |
+| 1 | Clean SSB, 8,192 samples | PCI 127 at 4096 |
+| 2 | Same burst with +3,750 Hz CFO | Two close coarse scores, then refinement to about +3,750 Hz |
+| 3 | 20 ms at −4 dB, +1,250 Hz CFO, seed 41027 | PCI 502 at 76800 despite a CFO error near −645 Hz |
+| 4 | +3 dB, +3,750 Hz CFO, seed 51001 | PCI 127 at 36 and 153636, 20 ms apart |
+| 5 | Equal-power PCI 127 and 128 at 4096 | Ambiguous PSS, no PCI |
+| 6 | 20 ms of noise, seed 41027 | No retained peak |
+
+Use the number keys or left and right arrows to switch captures. Each
+selection generates samples, encodes and decodes them as `cf32_le`, then
+runs the receiver once. `--capture` accepts the same manifest as `detect`.
+An optional `--truth` file goes to the evaluator after the search.
+
+Space pauses or resumes. Enter jumps to the result. Press `r` to replay,
+`g` to show or hide truth, `m` to switch motion, `t` to change themes,
+and `q` or Ctrl-C to exit. `--no-motion` starts with the finished result.
+The automatic theme uses the terminal background, then `COLORFGBG`, then
+Kanagawa Dragon. Choose `--theme dark` for Dragon or `--theme light` for
+Rosé Pine Dawn. Nonempty `NO_COLOR` selects monochrome terminal output.
+
+The 4.8-second replay advances every 100 ms. It shows the maximum PSS score
+per column, the retained peaks in score order, seven coarse CFO hypotheses,
+two split-half estimates and 336 SSS hypotheses. The lower cards follow
+peak 1. No signal and ambiguous PSS end the replay early. A truncated
+SSS window skips the SSS sweep. Search timing includes collecting the PSS
+trace and excludes generation, I/O, diagnostic rescoring and playback.
+Throughput describes an offline search.
+
+Both export modes work without a terminal. `--once` prints every candidate
+and measured search time. `--snapshot-html PATH` saves a standalone truecolor
+frame, omitting variable timings. It defaults to the final result at
+110 × 32. Use `--tick` for a specific frame, for example 12 for scanning,
+25 for coarse CFO or 40 for SSS. Set `--cols` and `--rows` to change the size.
+
 ## Pinned standards and waveform profile
 
 Truffe targets **3GPP TS 38.211** and **3GPP TS 38.213 Release 17 (v17.11.0)**.
@@ -858,6 +920,12 @@ and seeds. They do not attribute any particular impairment to either file.
 | `src/pss_detector.zig` | PSS scoring and peak selection, OFDM extraction and SSS identification |
 | `src/manifest.zig`, `src/compare.zig` | Schemas, validation, report formatting and truth evaluation |
 | `src/main.zig` | CLI parsing, file I/O and allocations from the command's arena |
+| `src/capture_io.zig` | Shared manifest and I/Q loading with file and size checks |
+| `src/tui/main.zig`, `src/tui/terminal.zig` | Demo options, output selection and Linux terminal lifetime |
+| `src/tui/scenarios.zig`, `src/tui/telemetry.zig` | Seeded captures, observed search, diagnostics and truth comparison |
+| `src/tui/model.zig`, `src/tui/view.zig` | Playback, controls, text reports and responsive charts |
+| `src/tui/palette.zig`, `src/tui/rabasse.zig`, `src/tui/particles.zig` | Terminal colors and animated bench |
+| `src/tui/html.zig` | Standalone snapshots of the same screen cells |
 | `tools/generate_independent_fixtures.zig` | Independent reference vectors, carrier sums and byte checks |
 | `tools/evaluate_study.zig` | Seeded noise, SNR, CFO and multipath measurements |
 | `tools/bench.zig` | Deterministic capture profiling, CPU timing and direct parity checks |

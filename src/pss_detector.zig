@@ -73,15 +73,30 @@ fn derotate(symbol: *Symbol, window: *const Symbol, hz: f64) void {
 }
 
 pub fn estimateCfo(window: *const Symbol, templates: *const PssTemplates, peak: Peak) f64 {
+    return traceCfo(window, templates, peak).final_hz;
+}
+
+pub const CfoTrace = struct {
+    coarse_hz: f64,
+    first_pass_hz: ?f64 = null,
+    second_pass_hz: ?f64 = null,
+    final_hz: f64,
+};
+
+pub fn traceCfo(window: *const Symbol, templates: *const PssTemplates, peak: Peak) CfoTrace {
     const coarse = coarse_cfo_grid[peak.cfo_idx];
+    var trace: CfoTrace = .{ .coarse_hz = coarse, .final_hz = coarse };
     const rotated = &templates.rotated_conjugates[peak.cfo_idx][peak.n_id_2];
-    const first = coarse + (splitOffset(window, rotated) orelse return coarse);
+    const first = coarse + (splitOffset(window, rotated) orelse return trace);
+    trace.first_pass_hz = first;
 
     // Uneven PSS power shifts the effective center of each half. A second pass reduces this bias.
     var corrected: Symbol = undefined;
     derotate(&corrected, window, first);
-    const refined = first + (splitOffset(&corrected, &templates.conjugates[peak.n_id_2]) orelse return coarse);
-    return if (@abs(refined - coarse) <= profile.subcarrier_spacing_hz) refined else coarse;
+    const refined = first + (splitOffset(&corrected, &templates.conjugates[peak.n_id_2]) orelse return trace);
+    trace.second_pass_hz = refined;
+    if (@abs(refined - coarse) <= profile.subcarrier_spacing_hz) trace.final_hz = refined;
+    return trace;
 }
 
 /// Estimate from the prefix and its repeated tail, unwrapping around the coarse hypothesis.
@@ -107,6 +122,11 @@ pub const SssScores = struct {
 
 /// Score a useful SSS window before the score and margin gates. The caller supplies PSS identity.
 pub fn scoreSss(window: *const Symbol, n_id_2: u8, cfo_hz: f64) ?SssScores {
+    return scoreSssSpectrum(window, n_id_2, cfo_hz, null);
+}
+
+/// The spectrum is valid only when the window passes the energy and finiteness checks.
+pub fn scoreSssSpectrum(window: *const Symbol, n_id_2: u8, cfo_hz: f64, out_scores: ?*[nr.n_id_1_count]f64) ?SssScores {
     if (n_id_2 >= nr.n_id_2_count) return null;
     var symbol: Symbol = undefined;
     derotate(&symbol, window, cfo_hz);
@@ -140,6 +160,7 @@ pub fn scoreSss(window: *const Symbol, n_id_2: u8, cfo_hz: f64) ?SssScores {
             const normalized = sum.magSq() / (energy * nr.sss_len);
             if (!std.math.isFinite(normalized)) return null;
             const current: SssHypothesis = .{ .id = first + @as(u16, @intCast(m1)), .score = @min(1.0, normalized) };
+            if (out_scores) |scores| scores[current.id] = current.score;
             if (current.score > best.score) {
                 second = best;
                 best = current;
@@ -202,11 +223,32 @@ fn directCorrelation(window: *const Symbol, reference: *const Symbol) Complex {
     return correlation;
 }
 
-pub fn scoreWindow(templates: *const PssTemplates, window: *const Symbol, index: usize) ?Peak {
+fn windowEnergy(window: *const Symbol) ?f64 {
     // Recomputing energy prevents subtraction drift after a strong signal leaves the window.
     var energy: f64 = 0;
     for (window) |x| energy += x.magSq();
     if (!std.math.isFinite(energy) or energy < min_window_energy) return null;
+    return energy;
+}
+
+fn directScore(window: *const Symbol, reference: *const Symbol, energy: f64, ref_energy: f64) ?f64 {
+    const normalized = directCorrelation(window, reference).magSq() / (energy * ref_energy);
+    if (!std.math.isFinite(normalized)) return null;
+    return @min(1.0, normalized);
+}
+
+/// Scores in coarse_cfo_grid order. Ignore out if the identity or window is invalid.
+pub fn scoreWindowCoarseGrid(templates: *const PssTemplates, window: *const Symbol, n_id_2: u8, out: *[coarse_cfo_grid.len]f64) bool {
+    if (n_id_2 >= nr.n_id_2_count) return false;
+    const energy = windowEnergy(window) orelse return false;
+    for (&templates.rotated_conjugates, out) |*bank, *score| {
+        score.* = directScore(window, &bank[n_id_2], energy, templates.energies[n_id_2]) orelse return false;
+    }
+    return true;
+}
+
+pub fn scoreWindow(templates: *const PssTemplates, window: *const Symbol, index: usize) ?Peak {
+    const energy = windowEnergy(window) orelse return null;
 
     // Strict updates in grid order break ties by frequency index, then identity.
     var scores: [nr.n_id_2_count]f64 = @splat(-1);
@@ -215,10 +257,7 @@ pub fn scoreWindow(templates: *const PssTemplates, window: *const Symbol, index:
     var best_score: f64 = -1;
     for (&templates.rotated_conjugates, 0..) |*bank, f| {
         for (bank, templates.energies, 0..) |*reference, ref_energy, id| {
-            const correlation = directCorrelation(window, reference);
-            const normalized = correlation.magSq() / (energy * ref_energy);
-            if (!std.math.isFinite(normalized)) return null;
-            const score = @min(1.0, normalized);
+            const score = directScore(window, reference, energy, ref_energy) orelse return null;
             scores[id] = @max(scores[id], score);
             if (score > best_score) {
                 best_score = score;
@@ -506,7 +545,7 @@ pub fn FftCorrelatorWithLanes(comptime lanes: usize) type {
             }
         }
 
-        /// A profiler may observe stage boundaries. Passing {} removes all hooks.
+        /// Observers receive stage boundaries and optionally the final score at each valid start.
         pub fn searchWithObserver(
             self: *const Self,
             samples: []const Complex,
@@ -514,7 +553,8 @@ pub fn FftCorrelatorWithLanes(comptime lanes: usize) type {
             out: *[max_candidates]Candidate,
             observer: anytype,
         ) SearchResult {
-            const observe = @TypeOf(observer) != void;
+            const observe = comptime std.meta.hasMethod(@TypeOf(observer), "lap");
+            const trace_scores = comptime std.meta.hasMethod(@TypeOf(observer), "score");
             const windows = windowCount(samples.len);
             var count: usize = 0;
             var result: SearchResult = .{ .candidates = &.{}, .max_score = 0 };
@@ -555,6 +595,7 @@ pub fn FftCorrelatorWithLanes(comptime lanes: usize) type {
                         const peak = scoreWindow(self.templates, block[i..][0..size], index) orelse continue;
                         break :blk peak.score;
                     } else ws.block_max_score[i];
+                    if (trace_scores) observer.score(index, score);
                     result.max_score = @max(result.max_score, score);
                     if (score >= min_score) ws.retain(&count, .{ .sample_index = index, .score = score }, .{
                         .samples = samples,
@@ -1043,4 +1084,51 @@ test "tied competing starts resolve by earlier index and extreme finite scales f
     const huge_hits = detect(&huge, &receiver.correlator, &receiver.ws, &out);
     try std.testing.expectEqual(1, huge_hits.len);
     try std.testing.expectApproxEqAbs(1, huge_hits[0].score, 1e-12);
+}
+
+test "diagnostics preserve search scores through direct fallback and both refinement passes" {
+    const rx = try TestReceiver.create();
+    defer std.testing.allocator.destroy(rx);
+    var samples: [2192]Complex = undefined;
+    var burst = test_burst;
+    burst.impairments.cfo_hz = 3750;
+    try nr.generator.generate(.{ .ssb = burst }, &samples);
+    samples[0].re = 1e6;
+
+    const Observer = struct {
+        maximum: f64 = 0,
+        at_peak: f64 = 0,
+
+        pub fn score(self: *@This(), index: usize, value: f64) void {
+            self.maximum = @max(self.maximum, value);
+            if (index == test_burst.pss_useful_start) self.at_peak = value;
+        }
+    };
+    var obs: Observer = .{};
+    var expected: [max_candidates]Candidate = undefined;
+    var actual: [max_candidates]Candidate = undefined;
+    const plain = search(&samples, &rx.correlator, &rx.ws, &expected);
+    const traced = rx.correlator.searchWithObserver(&samples, &rx.ws, &actual, &obs);
+    try std.testing.expectEqualDeep(plain, traced);
+    try std.testing.expect(traced.fallback_windows > 0);
+    try std.testing.expectEqual(plain.max_score, obs.maximum);
+
+    const window = samples[36..][0..size];
+    const peak = scoreWindow(&rx.templates, window, 36).?;
+    try std.testing.expectEqual(peak.score, obs.at_peak);
+    var grid: [coarse_cfo_grid.len]f64 = undefined;
+    try std.testing.expect(scoreWindowCoarseGrid(&rx.templates, window, peak.n_id_2, &grid));
+    try std.testing.expectEqual(peak.score, grid[peak.cfo_idx]);
+    try std.testing.expectEqual(peak.score, std.mem.max(f64, &grid));
+
+    const cfo = traceCfo(window, &rx.templates, peak);
+    try std.testing.expectEqual(estimateCfo(window, &rx.templates, peak), cfo.final_hz);
+    try std.testing.expect(cfo.first_pass_hz != null);
+    try std.testing.expectEqual(cfo.final_hz, cfo.second_pass_hz.?);
+    const sss = samples[36 + profile.sssUsefulOffsetSamples() ..][0..size];
+    var spectrum: [nr.n_id_1_count]f64 = undefined;
+    const scores = scoreSssSpectrum(sss, peak.n_id_2, cfo.final_hz, &spectrum).?;
+    try std.testing.expectEqual(scoreSss(sss, peak.n_id_2, cfo.final_hz).?, scores);
+    try std.testing.expectEqual(scores.best.score, spectrum[scores.best.id]);
+    try std.testing.expectEqual(scores.second.score, spectrum[scores.second.id]);
 }

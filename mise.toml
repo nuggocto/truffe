@@ -63,3 +63,15 @@ run = "zig build bench -Doptimize=fast"
 [tasks."bench:safe"]
 description = "Profile the detector with safety checks"
 run = "zig build bench -Doptimize=safe"
+
+[tasks.demo]
+description = "Explore the offline NR receiver with Rabasse"
+run = "zig build demo -Dtui=true -Doptimize=safe --"
+
+[tasks.tui]
+description = "Install truffe-tui in safe mode"
+run = "zig build tui -Dtui=true -Doptimize=safe"
+
+[tasks."test:tui"]
+description = "Run the full suite including the terminal UI"
+run = "zig build test -Dtui=true"
