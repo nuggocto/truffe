@@ -33,16 +33,18 @@ const usage_text =
     \\Usage: truffe <command> [arguments] [--format json|csv]
     \\
     \\  generate NEW_DIR    Write capture.json, samples.cf32 and truth.json
-    \\  detect CAPTURE      Search capture.json for zero-CFO PSS peaks
+    \\  detect CAPTURE      Search for zero-CFO PSS peaks and candidate PCIs
     \\  inspect CAPTURE     Check capture.json and measure the signal
     \\  compare TRUTH DETECTION   Evaluate a JSON detection report against truth.json
     \\
     \\Generation options
-    \\  --kind pss|silence|impulse|tone   Default pss
+    \\  --kind pss|pss_sss|ssb|silence|impulse|tone   Default pss
     \\  --samples COUNT                   Default 8192
     \\  --start INDEX                     Useful PSS start or impulse index (4096)
     \\  --n-id-2 ID                       PSS identity 0, 1 or 2 (1)
-    \\  --gain-re REAL --gain-im IMAG     PSS gain (0.5 + 0.25j)
+    \\  --n-id-1 ID                       SSS identity 0..335 (42)
+    \\  --beta-pss 1|sqrt2                PSS amplitude factor (1)
+    \\  --gain-re REAL --gain-im IMAG     Burst gain (0.5 + 0.25j)
     \\  --tone-bin BIN                    Signed 15 kHz bin (1)
     \\
     \\Reports go to stdout as JSON by default. Use -h or --help for help,
@@ -56,11 +58,13 @@ const Options = struct {
     kind: Kind = .pss,
     start: ?usize = null,
     n_id_2: ?u8 = null,
+    n_id_1: ?u16 = null,
+    beta_pss: ?f64 = null,
     gain_re: ?f64 = null,
     gain_im: ?f64 = null,
     tone_bin: ?isize = null,
 
-    const Kind = enum { pss, silence, impulse, tone };
+    const Kind = std.meta.Tag(truffe.generator.Waveform);
 
     fn parse(args: []const []const u8, command: Command) !Options {
         if (args.len % 2 != 0) return error.MissingOptionValue;
@@ -83,6 +87,15 @@ const Options = struct {
                 options.start = try std.fmt.parseInt(usize, value, 10);
             } else if (eql(u8, key, "--n-id-2")) {
                 options.n_id_2 = try std.fmt.parseInt(u8, value, 10);
+            } else if (eql(u8, key, "--n-id-1")) {
+                options.n_id_1 = try std.fmt.parseInt(u16, value, 10);
+            } else if (eql(u8, key, "--beta-pss")) {
+                options.beta_pss = if (eql(u8, value, "1"))
+                    1
+                else if (eql(u8, value, "sqrt2"))
+                    std.math.sqrt2
+                else
+                    return error.InvalidPssScale;
             } else if (eql(u8, key, "--gain-re")) {
                 options.gain_re = try std.fmt.parseFloat(f64, value);
             } else if (eql(u8, key, "--gain-im")) {
@@ -91,21 +104,28 @@ const Options = struct {
                 options.tone_bin = try std.fmt.parseInt(isize, value, 10);
             } else return error.UnknownOption;
         }
+
         const kind = options.kind;
-        if (kind != .pss and (options.n_id_2 != null or options.gain_re != null or options.gain_im != null))
+        const has_sss = kind == .pss_sss or kind == .ssb;
+        const has_pss = kind == .pss or has_sss;
+        if (!has_sss and options.n_id_1 != null) return error.UnexpectedSssOption;
+        if (!has_pss and (options.n_id_2 != null or options.beta_pss != null or
+            options.gain_re != null or options.gain_im != null))
             return error.UnexpectedPssOption;
-        if (kind != .pss and kind != .impulse and options.start != null) return error.UnexpectedStart;
+        if (!has_pss and kind != .impulse and options.start != null) return error.UnexpectedStart;
         if (kind != .tone and options.tone_bin != null) return error.UnexpectedToneBin;
         return options;
     }
 
     fn waveform(self: Options) truffe.generator.Waveform {
         return switch (self.kind) {
-            .pss => .{ .pss = .{
+            inline .pss, .pss_sss, .ssb => |kind| @unionInit(truffe.generator.Waveform, @tagName(kind), .{
                 .pss_useful_start = self.start orelse 4096,
                 .n_id_2 = self.n_id_2 orelse 1,
+                .n_id_1 = self.n_id_1 orelse 42,
+                .beta_pss = self.beta_pss orelse 1,
                 .gain = .{ .re = self.gain_re orelse 0.5, .im = self.gain_im orelse 0.25 },
-            } },
+            }),
             .silence => .silence,
             .impulse => .{ .impulse = self.start orelse 4096 },
             .tone => .{ .tone = self.tone_bin orelse 1 },
@@ -122,7 +142,7 @@ fn readJson(comptime T: type, arena: Allocator, io: Io, path: []const u8) !T {
 
     // Limit is exclusive in Zig's reader, so allow one extra byte to make 64 KiB inclusive.
     const bytes = try Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(max_json_bytes + 1));
-    return std.json.parseFromSliceLeaky(T, arena, bytes, .{});
+    return std.json.parseFromSliceLeaky(T, arena, bytes, .{ .ignore_unknown_fields = false });
 }
 
 fn loadSamples(arena: Allocator, io: Io, path: []const u8) ![]const truffe.Complex {
@@ -162,6 +182,12 @@ fn generate(arena: Allocator, io: Io, path: []const u8, options: Options) !manif
         .sample_count = options.count,
         .expected = switch (waveform) {
             .pss => |burst| .{ .sample_index = burst.pss_useful_start, .n_id_2 = burst.n_id_2 },
+            .pss_sss, .ssb => |burst| .{
+                .sample_index = burst.pss_useful_start,
+                .n_id_2 = burst.n_id_2,
+                .n_id_1 = burst.n_id_1,
+                .pci = try truffe.computePci(burst.n_id_1, burst.n_id_2),
+            },
             else => null,
         },
     };
@@ -186,7 +212,7 @@ fn run(arena: Allocator, io: Io, stdout: *Io.Writer, command: Command, paths: []
             const samples = try loadSamples(arena, io, paths[0]);
             var templates: truffe.nr_sync.PssTemplates = undefined;
             templates.init();
-            const scratch = try arena.alloc(detector.Candidate, detector.windowCount(samples.len));
+            const scratch = try arena.alloc(detector.Peak, detector.windowCount(samples.len));
             var out: [detector.max_candidates]detector.Candidate = undefined;
             const report: manifest.DetectionReport = .{
                 .schema_version = manifest.schema_version,

@@ -3,13 +3,17 @@ const nr = @import("root.zig");
 const Complex = nr.Complex;
 const PssTemplates = nr.nr_sync.PssTemplates;
 const Symbol = nr.nr_sync.Symbol;
-const size = nr.Profile.fr1_15khz_case_a.fft_size;
+const profile = nr.Profile.fr1_15khz_case_a;
+const size = profile.fft_size;
 
 pub const max_candidates = 8;
 pub const suppression_radius = size;
 pub const min_window_energy: f64 = 1e-12;
 pub const min_score: f64 = 0.25;
 pub const min_nid2_margin: f64 = 2.0;
+pub const min_sss_energy: f64 = 5.12e-10;
+pub const min_sss_score: f64 = 0.25;
+pub const min_sss_margin: f64 = 2.0;
 
 pub const Candidate = struct {
     sample_index: usize,
@@ -17,9 +21,100 @@ pub const Candidate = struct {
     score: f64,
     competing_nid2: u8,
     competing_nid2_score: f64,
-    status: enum { pss_only, ambiguous },
+    n_id_1: ?u16,
+    pci: ?u16,
+    sss_score: ?f64,
+    competing_nid1: ?u16,
+    competing_nid1_score: ?f64,
+    status: enum { candidate_pci, pss_only, incomplete_window, ambiguous_pss, ambiguous_sss },
 
-    fn better(_: void, a: Candidate, b: Candidate) bool {
+    fn fromPeak(peak: Peak) Candidate {
+        return .{
+            .sample_index = peak.sample_index,
+            .n_id_2 = peak.n_id_2,
+            .score = peak.score,
+            .competing_nid2 = peak.competing_nid2,
+            .competing_nid2_score = peak.competing_nid2_score,
+            .n_id_1 = null,
+            .pci = null,
+            .sss_score = null,
+            .competing_nid1 = null,
+            .competing_nid1_score = null,
+            .status = if (peak.score >= min_nid2_margin * peak.competing_nid2_score) .pss_only else .ambiguous_pss,
+        };
+    }
+};
+
+fn identify(candidate: *Candidate, samples: []const Complex, symbol: *Symbol) void {
+    if (candidate.status == .ambiguous_pss) return;
+    const burst = samples[candidate.sample_index..];
+    if (burst.len < profile.sssLookaheadSamples()) {
+        candidate.status = .incomplete_window;
+        return;
+    }
+
+    @memcpy(symbol, burst[profile.sssUsefulOffsetSamples()..][0..size]);
+    nr.fft.Plan(size).transformInPlace(symbol, .forward);
+
+    var band: [nr.sss_len]Complex = undefined;
+    var energy: f64 = 0;
+    for (&band, 0..) |*y, n| {
+        y.* = symbol[nr.nr_sync.syncBin(n)];
+        energy += y.magSq();
+    }
+    if (!std.math.isFinite(energy) or energy < min_sss_energy) return;
+
+    const Hypothesis = struct { id: u16, score: f64 };
+    var best: Hypothesis = .{ .id = 0, .score = -1 };
+    var second = best;
+
+    // Each group shares x0. Ascending IDs and strict comparisons favor smaller IDs on ties.
+    for (0..3) |group| {
+        const first: u16 = @intCast(group * 112);
+        const m0 = nr.nr_sync.sssM0(first, candidate.n_id_2);
+        var y0: [nr.sss_len]Complex = undefined;
+        for (&y0, band, 0..) |*out, y, n|
+            out.* = y.scale(@floatFromInt(nr.nr_sync.sss_x0[(n + m0) % nr.sss_len]));
+
+        for (0..112) |m1| {
+            var sum: Complex = .{};
+            for (y0, 0..) |y, n| {
+                const sign = nr.nr_sync.sss_x1[(n + m1) % nr.sss_len];
+                sum = if (sign > 0) sum.add(y) else sum.sub(y);
+            }
+            const normalized = sum.magSq() / (energy * nr.sss_len);
+            if (!std.math.isFinite(normalized)) return;
+            const current: Hypothesis = .{ .id = first + @as(u16, @intCast(m1)), .score = @min(1.0, normalized) };
+            if (current.score > best.score) {
+                second = best;
+                best = current;
+            } else if (current.score > second.score) {
+                second = current;
+            }
+        }
+    }
+
+    if (best.score < min_sss_score) return;
+    candidate.sss_score = best.score;
+    candidate.competing_nid1 = second.id;
+    candidate.competing_nid1_score = second.score;
+    if (best.score < min_sss_margin * second.score) {
+        candidate.status = .ambiguous_sss;
+        return;
+    }
+    candidate.status = .candidate_pci;
+    candidate.n_id_1 = best.id;
+    candidate.pci = nr.computePci(best.id, candidate.n_id_2) catch unreachable;
+}
+
+pub const Peak = struct {
+    sample_index: usize,
+    n_id_2: u8,
+    score: f64,
+    competing_nid2: u8,
+    competing_nid2_score: f64,
+
+    fn better(_: void, a: Peak, b: Peak) bool {
         if (a.score != b.score) return a.score > b.score;
         if (a.sample_index != b.sample_index) return a.sample_index < b.sample_index;
         return a.n_id_2 < b.n_id_2;
@@ -30,7 +125,7 @@ pub fn windowCount(sample_count: usize) usize {
     return sample_count -| (size - 1);
 }
 
-fn scoreWindow(templates: *const PssTemplates, window: *const Symbol, index: usize) ?Candidate {
+fn scoreWindow(templates: *const PssTemplates, window: *const Symbol, index: usize) ?Peak {
     // Recomputing energy prevents subtraction drift after a strong signal leaves the window.
     var energy: f64 = 0;
     for (window) |x| energy += x.magSq();
@@ -62,20 +157,19 @@ fn scoreWindow(templates: *const PssTemplates, window: *const Symbol, index: usi
         .score = scores[best],
         .competing_nid2 = second,
         .competing_nid2_score = scores[second],
-        .status = if (scores[best] >= min_nid2_margin * scores[second]) .pss_only else .ambiguous,
     };
 }
 
-fn selectPeaks(peaks: []Candidate, out: *[max_candidates]Candidate) []const Candidate {
+fn selectPeaks(peaks: []Peak, out: *[max_candidates]Candidate) []Candidate {
     // A later stronger peak can suppress a middle peak and restore an earlier neighbor.
-    std.mem.sortUnstable(Candidate, peaks, {}, Candidate.better);
+    std.mem.sortUnstable(Peak, peaks, {}, Peak.better);
     var count: usize = 0;
     next: for (peaks) |peak| {
         for (out[0..count]) |chosen| {
             const distance = @max(peak.sample_index, chosen.sample_index) - @min(peak.sample_index, chosen.sample_index);
             if (distance < suppression_radius) continue :next;
         }
-        out[count] = peak;
+        out[count] = Candidate.fromPeak(peak);
         count += 1;
         if (count == out.len) break;
     }
@@ -86,7 +180,7 @@ fn selectPeaks(peaks: []Candidate, out: *[max_candidates]Candidate) []const Cand
 pub fn detect(
     samples: []const Complex,
     templates: *const PssTemplates,
-    scratch: []Candidate,
+    scratch: []Peak,
     out: *[max_candidates]Candidate,
 ) ![]const Candidate {
     const windows = windowCount(samples.len);
@@ -98,19 +192,21 @@ pub fn detect(
         scratch[count] = peak;
         count += 1;
     }
-    return selectPeaks(scratch[0..count], out);
+    const selected = selectPeaks(scratch[0..count], out);
+    var symbol: Symbol = undefined;
+    for (selected) |*candidate| identify(candidate, samples, &symbol);
+    return selected;
 }
 
 test "global suppression recovers the first peak of a rising chain and resolves ties" {
-    const base: Candidate = .{
+    const base: Peak = .{
         .sample_index = 0,
         .n_id_2 = 1,
         .score = 0.5,
         .competing_nid2 = 2,
         .competing_nid2_score = 0.01,
-        .status = .pss_only,
     };
-    var peaks: [12]Candidate = @splat(base);
+    var peaks: [12]Peak = @splat(base);
     peaks[1].sample_index = 300;
     peaks[1].score = 0.6;
     peaks[2].sample_index = 512;
@@ -133,10 +229,12 @@ test "equal competing signals are ambiguous and weak or non-finite windows canno
     var samples: Symbol = undefined;
     for (&samples, templates.symbols[1], templates.symbols[2]) |*x, a, b| x.* = a.add(b);
     var out: [max_candidates]Candidate = undefined;
-    var scratch: [1]Candidate = undefined;
+    var scratch: [1]Peak = undefined;
     const peaks = try detect(&samples, &templates, &scratch, &out);
     try std.testing.expectEqual(1, peaks.len);
-    try std.testing.expectEqual(.ambiguous, peaks[0].status);
+    try std.testing.expectEqual(.ambiguous_pss, peaks[0].status);
+    try std.testing.expectEqual(null, peaks[0].pci);
+    try std.testing.expectEqual(null, peaks[0].sss_score);
     try std.testing.expectEqual(3, peaks[0].n_id_2 + peaks[0].competing_nid2);
     try std.testing.expectApproxEqAbs(peaks[0].score, peaks[0].competing_nid2_score, 1e-12);
 
@@ -144,4 +242,126 @@ test "equal competing signals are ambiguous and weak or non-finite windows canno
     try std.testing.expectEqual(0, (try detect(&samples, &templates, &scratch, &out)).len);
     samples[0].re = std.math.nan(f64);
     try std.testing.expectEqual(0, (try detect(&samples, &templates, &scratch, &out)).len);
+}
+
+const test_burst: nr.generator.Burst = .{
+    .pss_useful_start = 36,
+    .n_id_2 = 1,
+    .n_id_1 = 42,
+    .gain = .{ .re = 0.5, .im = 0.25 },
+};
+
+fn detectOne(samples: []const Complex, templates: *const PssTemplates, scratch: []Peak) !Candidate {
+    var candidates: [max_candidates]Candidate = undefined;
+    const result = try detect(samples, templates, scratch, &candidates);
+    try std.testing.expectEqual(1, result.len);
+    return result[0];
+}
+
+fn expectPci(candidate: Candidate, index: usize, pci: u16) !void {
+    try std.testing.expectEqual(index, candidate.sample_index);
+    try std.testing.expectEqual(.candidate_pci, candidate.status);
+    try std.testing.expectEqual(pci, candidate.pci.?);
+    try std.testing.expectEqual(pci / 3, candidate.n_id_1.?);
+    try std.testing.expectEqual(pci % 3, candidate.n_id_2);
+    try std.testing.expectApproxEqAbs(1, candidate.score, 1e-12);
+    try std.testing.expectApproxEqAbs(1, candidate.sss_score.?, 1e-12);
+    try std.testing.expect(candidate.competing_nid1_score.? <= 0.02);
+}
+
+test "PCI 127 survives a relative phase change between PSS and SSS" {
+    var templates: PssTemplates = undefined;
+    templates.init();
+    var samples: [8192]Complex = undefined;
+    const scratch = try std.testing.allocator.alloc(Peak, windowCount(samples.len));
+    defer std.testing.allocator.free(scratch);
+    var burst = test_burst;
+    burst.pss_useful_start = 4096;
+    try nr.generator.generate(.{ .pss_sss = burst }, &samples);
+    try expectPci(try detectOne(&samples, &templates, scratch), 4096, 127);
+
+    const phase = Complex.expI(1.12);
+    for (samples[4096 + 1096 ..][0..512]) |*x| x.* = x.mul(phase);
+    try expectPci(try detectOne(&samples, &templates, scratch), 4096, 127);
+}
+
+test "all 1008 noiseless PCIs with exactly enough SSS samples" {
+    var templates: PssTemplates = undefined;
+    templates.init();
+    var samples: [36 + 1608]Complex = undefined;
+    var scratch: [windowCount(samples.len)]Peak = undefined;
+    for (0..nr.pci_count) |pci| {
+        var burst = test_burst;
+        burst.n_id_1 = @intCast(pci / 3);
+        burst.n_id_2 = @intCast(pci % 3);
+        try nr.generator.generate(.{ .pss_sss = burst }, &samples);
+        try expectPci(try detectOne(&samples, &templates, &scratch), 36, @intCast(pci));
+    }
+}
+
+test "one sample short, absent, weak, unrelated and non-finite SSS cannot give a PCI" {
+    var templates: PssTemplates = undefined;
+    templates.init();
+    var samples: [36 + 1608]Complex = undefined;
+    var scratch: [windowCount(samples.len)]Peak = undefined;
+    try nr.generator.generate(.{ .pss_sss = test_burst }, &samples);
+    const short = try detectOne(samples[0 .. 36 + 1607], &templates, &scratch);
+    try std.testing.expectEqual(.incomplete_window, short.status);
+    try std.testing.expectEqual(null, short.pci);
+
+    const symbol = samples[36 + 1096 ..];
+    for (symbol) |*x| x.* = x.scale(1e-7);
+    try std.testing.expectEqual(.pss_only, (try detectOne(&samples, &templates, &scratch)).status);
+
+    try nr.generator.generate(.{ .pss = test_burst }, &samples);
+    const missing = try detectOne(&samples, &templates, &scratch);
+    try std.testing.expectEqual(.pss_only, missing.status);
+    try std.testing.expectEqual(null, missing.pci);
+    try std.testing.expectEqual(null, missing.sss_score);
+
+    @memset(symbol, .{ .re = 1 });
+    try std.testing.expectEqual(.pss_only, (try detectOne(&samples, &templates, &scratch)).status);
+    symbol[0].re = std.math.nan(f64);
+    try std.testing.expectEqual(.pss_only, (try detectOne(&samples, &templates, &scratch)).status);
+}
+
+test "PBCH sidebands alone in symbol two give no SSS evidence" {
+    var templates: PssTemplates = undefined;
+    templates.init();
+    var samples: [2192]Complex = undefined;
+    var scratch: [windowCount(samples.len)]Peak = undefined;
+    try nr.generator.generate(.{ .ssb = test_burst }, &samples);
+    const symbol = samples[36 + 1096 ..][0..512];
+    nr.fft.Plan(512).transformInPlace(symbol, .forward);
+    for (56..183) |k| symbol[nr.nr_sync.ssbBin(k)] = .{};
+    var energy: f64 = 0;
+    for (symbol) |bin| energy += bin.magSq();
+    try std.testing.expectApproxEqAbs(96 * test_burst.gain.magSq(), energy, 1e-12);
+    nr.fft.Plan(512).transformInPlace(symbol, .inverse);
+    @memcpy(samples[1096..][0..36], symbol[512 - 36 ..]);
+    const result = try detectOne(&samples, &templates, &scratch);
+    try std.testing.expectEqual(.pss_only, result.status);
+    try std.testing.expectEqual(null, result.pci);
+}
+
+test "competing SSS identities retain evidence without claiming a PCI" {
+    var templates: PssTemplates = undefined;
+    templates.init();
+    var samples: [36 + 1608]Complex = undefined;
+    var other: [samples.len]Complex = undefined;
+    var scratch: [windowCount(samples.len)]Peak = undefined;
+    var distractor = test_burst;
+    distractor.n_id_1 = 335;
+    try nr.generator.generate(.{ .pss_sss = distractor }, &other);
+    for ([_]f64{ 1.0, 0.8 }) |scale| {
+        try nr.generator.generate(.{ .pss_sss = test_burst }, &samples);
+        for (samples[1096..], other[1096..]) |*x, y| x.* = x.add(y.scale(scale));
+        const result = try detectOne(&samples, &templates, &scratch);
+        try std.testing.expectEqual(.ambiguous_sss, result.status);
+        try std.testing.expectEqual(null, result.n_id_1);
+        try std.testing.expectEqual(null, result.pci);
+        try std.testing.expect(result.sss_score.? >= min_sss_score);
+        try std.testing.expect(result.competing_nid1_score.? > result.sss_score.? / 2);
+        if (scale == 0.8) try std.testing.expectEqual(335, result.competing_nid1.?);
+    }
 }

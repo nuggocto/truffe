@@ -5,6 +5,7 @@ const std = @import("std");
 
 pub const Complex = @import("complex.zig").Complex;
 pub const dft = @import("dft.zig");
+pub const fft = @import("fft.zig");
 pub const nr_sync = @import("nr_sync.zig");
 pub const iq = @import("iq.zig");
 pub const generator = @import("generator.zig");
@@ -106,6 +107,7 @@ test "computePci maps valid cell-ID pairs and rejects out-of-range inputs" {
 test {
     _ = Complex;
     _ = dft;
+    _ = fft;
     _ = nr_sync;
     _ = iq;
     _ = generator;

@@ -1,0 +1,8 @@
+{
+  "schema_version": 2,
+  "profile": "fr1-15khz-7p68msps-case-a",
+  "sample_format": "cf32_le",
+  "sample_rate_hz": 7680000,
+  "sample_count": 4096,
+  "iq_file": "samples.cf32"
+}

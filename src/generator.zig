@@ -4,8 +4,98 @@ const Complex = nr.Complex;
 const profile = nr.Profile.fr1_15khz_case_a;
 const cp = profile.cpLenForSlotSymbol(profile.ssb_first_symbol_in_slot);
 
+pub const Burst = struct {
+    pss_useful_start: usize,
+    n_id_2: u8,
+    n_id_1: u16 = 42,
+    gain: Complex,
+    beta_pss: f64 = 1,
+
+    fn write(self: Burst, samples: []Complex, kind: std.meta.Tag(Waveform)) !void {
+        const start = self.pss_useful_start;
+        const stride = cp + profile.fft_size;
+        const required = switch (kind) {
+            .pss => profile.fft_size,
+            .pss_sss => profile.sssLookaheadSamples(),
+            .ssb => nr.ssb_symbol_count * stride - cp,
+            else => unreachable,
+        };
+        if (start < cp or start > samples.len or samples.len - start < required)
+            return error.IncompletePssBurst;
+        if (!std.math.isFinite(self.gain.re) or !std.math.isFinite(self.gain.im))
+            return error.NonFiniteSample;
+        if (self.beta_pss != 1 and self.beta_pss != std.math.sqrt2) return error.InvalidPssScale;
+
+        const pss = samples[start..][0..profile.fft_size];
+        try nr.nr_sync.pssSymbol(self.n_id_2, pss);
+        applyGainAndPrefix(samples, start, self.gain.scale(self.beta_pss));
+        if (kind == .pss) return;
+
+        var sequence: nr.nr_sync.Sequence = undefined;
+        try nr.nr_sync.sss(self.n_id_1, self.n_id_2, &sequence);
+        const sss_start = start + profile.sssUsefulOffsetSamples();
+        for (sequence, 0..) |sign, n|
+            samples[sss_start + nr.nr_sync.syncBin(n)].re = @floatFromInt(sign);
+
+        if (kind == .ssb) {
+            const pci = try nr.computePci(self.n_id_1, self.n_id_2);
+            // First SSB in half-frame zero. An all-zero coded bit stream leaves the scrambler bits.
+            var data = Gold.init(pci);
+            var dmrs = Gold.init(2048 * (@as(u31, pci) / 4 + 1) + 64 + pci % 4);
+            for (1..nr.ssb_symbol_count) |l| {
+                const bins = samples[start + l * stride ..][0..profile.fft_size];
+                for (0..nr.ssb_subcarrier_count) |k| {
+                    if (l == 2 and k >= 48 and k < 192) continue;
+                    bins[nr.nr_sync.ssbBin(k)] = if (k % 4 == pci % 4) dmrs.qpsk() else data.qpsk();
+                }
+            }
+        }
+
+        for (1..nr.ssb_symbol_count) |l| {
+            if (kind == .pss_sss and l != 2) continue;
+            const offset = start + l * stride;
+            nr.fft.Plan(profile.fft_size).transformInPlace(samples[offset..][0..profile.fft_size], .inverse);
+            applyGainAndPrefix(samples, offset, self.gain);
+        }
+    }
+};
+
+fn applyGainAndPrefix(samples: []Complex, start: usize, gain: Complex) void {
+    const symbol = samples[start..][0..profile.fft_size];
+    for (symbol) |*x| x.* = x.mul(gain);
+    @memcpy(samples[start - cp .. start], symbol[symbol.len - cp ..]);
+}
+
+const Gold = struct {
+    x1: u31 = 1,
+    x2: u31,
+
+    fn init(seed: u31) Gold {
+        var g: Gold = .{ .x2 = seed };
+        for (0..1600) |_| _ = g.next();
+        return g;
+    }
+
+    fn next(self: *Gold) u1 {
+        const a = self.x1;
+        const b = self.x2;
+        self.x1 = (a >> 1) | ((a ^ (a >> 3)) << 30);
+        self.x2 = (b >> 1) | ((b ^ (b >> 1) ^ (b >> 2) ^ (b >> 3)) << 30);
+        return @truncate(a ^ b);
+    }
+
+    fn qpsk(self: *Gold) Complex {
+        const level = 1.0 / std.math.sqrt2;
+        const re: f64 = if (self.next() == 0) level else -level;
+        const im: f64 = if (self.next() == 0) level else -level;
+        return .{ .re = re, .im = im };
+    }
+};
+
 pub const Waveform = union(enum) {
-    pss: struct { pss_useful_start: usize, n_id_2: u8, gain: Complex },
+    pss: Burst,
+    pss_sss: Burst,
+    ssb: Burst,
     silence,
     impulse: usize,
     tone: isize,
@@ -29,18 +119,7 @@ pub fn generate(waveform: Waveform, samples: []Complex) !void {
                 x.* = Complex.expI(step * @as(f64, @floatFromInt(phase_bin)));
             }
         },
-        .pss => |burst| {
-            const start = burst.pss_useful_start;
-            if (start < cp or start > samples.len or samples.len - start < profile.fft_size)
-                return error.IncompletePssBurst;
-            if (!std.math.isFinite(burst.gain.re) or !std.math.isFinite(burst.gain.im))
-                return error.NonFiniteSample;
-
-            const symbol = samples[start..][0..profile.fft_size];
-            try nr.nr_sync.pssSymbol(burst.n_id_2, symbol);
-            for (symbol) |*x| x.* = x.mul(burst.gain);
-            @memcpy(samples[start - cp .. start], symbol[symbol.len - cp ..]);
-        },
+        .pss, .pss_sss, .ssb => |burst| try burst.write(samples, std.meta.activeTag(waveform)),
     }
 }
 

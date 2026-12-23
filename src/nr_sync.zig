@@ -24,29 +24,36 @@ pub fn pss(n_id_2: u8, out: *Sequence) nr.CellIdError!void {
     for (out, 0..) |*d, n| d.* = x[(n + 43 * n_id_2) % length];
 }
 
+pub const sss_x0 = mSequence(.{ 1, 0, 0, 0, 0, 0, 0 }, 4);
+pub const sss_x1 = mSequence(.{ 1, 0, 0, 0, 0, 0, 0 }, 1);
+
+pub fn sssM0(n_id_1: u16, n_id_2: u8) usize {
+    return 15 * (n_id_1 / 112) + 5 * n_id_2;
+}
+
 pub fn sss(n_id_1: u16, n_id_2: u8, out: *Sequence) nr.CellIdError!void {
     _ = try nr.computePci(n_id_1, n_id_2);
-
-    const x0 = mSequence(.{ 1, 0, 0, 0, 0, 0, 0 }, 4);
-    const x1 = mSequence(.{ 1, 0, 0, 0, 0, 0, 0 }, 1);
-    const m0 = 15 * (n_id_1 / 112) + 5 * n_id_2;
+    const m0 = sssM0(n_id_1, n_id_2);
     const m1 = n_id_1 % 112;
-    for (out, 0..) |*d, n| d.* = x0[(n + m0) % length] * x1[(n + m1) % length];
+    for (out, 0..) |*d, n| d.* = sss_x0[(n + m0) % length] * sss_x1[(n + m1) % length];
+}
+
+pub fn ssbBin(k: usize) usize {
+    return dft.signedBinToIndex(@as(isize, @intCast(k)) - nr.ssb_subcarrier_count / 2, profile.fft_size);
 }
 
 pub fn syncBin(n: usize) usize {
     std.debug.assert(n < length);
-    const k: isize = @intCast(profile.sync_first_ssb_subcarrier + n);
-    return dft.signedBinToIndex(k - nr.ssb_subcarrier_count / 2, profile.fft_size);
+    return ssbBin(profile.sync_first_ssb_subcarrier + n);
 }
 
 pub fn pssSymbol(n_id_2: u8, out: *Symbol) !void {
     var sequence: Sequence = undefined;
     try pss(n_id_2, &sequence);
 
-    var bins: Symbol = @splat(.{});
-    for (sequence, 0..) |sign, n| bins[syncBin(n)].re = @floatFromInt(sign);
-    dft.transform(&bins, out, .inverse);
+    @memset(out, .{});
+    for (sequence, 0..) |sign, n| out[syncBin(n)].re = @floatFromInt(sign);
+    nr.fft.Plan(profile.fft_size).transformInPlace(out, .inverse);
 }
 
 pub const PssTemplates = struct {

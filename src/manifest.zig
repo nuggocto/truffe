@@ -4,7 +4,7 @@ const detector = nr.pss_detector;
 const profile = nr.Profile.fr1_15khz_case_a;
 const Writer = std.Io.Writer;
 
-pub const schema_version = 1;
+pub const schema_version = 2;
 pub const Format = enum { json, csv };
 
 pub fn writeReport(writer: *Writer, format: Format, report: anytype) !void {
@@ -66,16 +66,31 @@ pub const CaptureManifest = struct {
 pub const TruthManifest = struct {
     schema_version: u32,
     sample_count: usize,
-    expected: ?struct { sample_index: usize, n_id_2: u8 },
+    expected: ?struct {
+        sample_index: usize,
+        n_id_2: u8,
+        n_id_1: ?u16 = null,
+        pci: ?u16 = null,
+    },
 
     pub fn validate(self: TruthManifest) !void {
         try validateHeader(self.schema_version, self.sample_count);
         if (self.expected) |e| {
             if (e.n_id_2 >= nr.n_id_2_count or e.sample_index >= detector.windowCount(self.sample_count))
                 return error.InvalidTruth;
+            if (e.n_id_1) |id| {
+                const pci = nr.computePci(id, e.n_id_2) catch return error.InvalidTruth;
+                if (e.pci != pci or self.sample_count - e.sample_index < profile.sssLookaheadSamples())
+                    return error.InvalidTruth;
+            } else if (e.pci != null) return error.InvalidTruth;
         }
     }
 };
+
+fn validScores(best: f64, second: f64) bool {
+    return std.math.isFinite(best) and std.math.isFinite(second) and
+        second >= 0 and second <= best and best <= 1;
+}
 
 pub const DetectionReport = struct {
     schema_version: u32,
@@ -88,19 +103,43 @@ pub const DetectionReport = struct {
         for (self.candidates) |c| {
             if (c.sample_index >= detector.windowCount(self.sample_count) or
                 c.n_id_2 >= nr.n_id_2_count or c.competing_nid2 >= nr.n_id_2_count or c.n_id_2 == c.competing_nid2 or
-                !std.math.isFinite(c.score) or !std.math.isFinite(c.competing_nid2_score) or
-                c.score > 1 or c.competing_nid2_score < 0 or c.competing_nid2_score > c.score)
+                !validScores(c.score, c.competing_nid2_score))
                 return error.InvalidCandidate;
+
+            if (c.status == .candidate_pci) {
+                const id = c.n_id_1 orelse return error.InvalidCandidate;
+                const pci = nr.computePci(id, c.n_id_2) catch return error.InvalidCandidate;
+                if (c.pci != pci or c.competing_nid1 == id) return error.InvalidCandidate;
+            } else if (c.n_id_1 != null or c.pci != null) return error.InvalidCandidate;
+
+            switch (c.status) {
+                .candidate_pci, .ambiguous_sss => {
+                    const second = c.competing_nid1 orelse return error.InvalidCandidate;
+                    const score = c.sss_score orelse return error.InvalidCandidate;
+                    const runner_up = c.competing_nid1_score orelse return error.InvalidCandidate;
+                    if (second >= nr.n_id_1_count or !validScores(score, runner_up)) return error.InvalidCandidate;
+                },
+                .pss_only, .incomplete_window, .ambiguous_pss => {
+                    if (c.sss_score != null or c.competing_nid1 != null or c.competing_nid1_score != null)
+                        return error.InvalidCandidate;
+                },
+            }
         }
     }
 
     fn writeCsv(self: DetectionReport, writer: *Writer) !void {
-        try writer.writeAll("schema_version,sample_count,sample_index,n_id_2,score,competing_nid2,competing_nid2_score,status\n");
+        try writer.writeAll("schema_version,sample_count,sample_index,n_id_2,score,competing_nid2,competing_nid2_score," ++
+            "n_id_1,pci,sss_score,competing_nid1,competing_nid1_score,status\n");
         for (self.candidates) |c| {
-            try writer.print("{d},{d},{d},{d},{d},{d},{d},{s}\n", .{
+            try writer.print("{d},{d},{d},{d},{d},{d},{d}", .{
                 self.schema_version, self.sample_count, c.sample_index,         c.n_id_2,
-                c.score,             c.competing_nid2,  c.competing_nid2_score, @tagName(c.status),
+                c.score,             c.competing_nid2,  c.competing_nid2_score,
             });
+            inline for (.{ c.n_id_1, c.pci, c.sss_score, c.competing_nid1, c.competing_nid1_score }) |field| {
+                try writer.writeByte(',');
+                if (field) |value| try writer.print("{d}", .{value});
+            }
+            try writer.print(",{s}\n", .{@tagName(c.status)});
         }
     }
 };

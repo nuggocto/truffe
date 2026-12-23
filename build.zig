@@ -35,12 +35,6 @@ pub fn build(b: *std.Build) void {
     const run_step = b.step("run", "Run the truffe CLI");
     run_step.dependOn(&run_cmd.step);
 
-    // Separate artifact without installArtifact lets Zig skip binary emission during `check`.
-    const exe_check = b.addExecutable(.{
-        .name = "truffe",
-        .root_module = exe_mod,
-    });
-
     const mod_tests = b.addTest(.{
         .root_module = truffe_mod,
     });
@@ -49,25 +43,49 @@ pub fn build(b: *std.Build) void {
         .root_module = exe_mod,
     });
 
-    const check_step = b.step("check", "Compile executable and tests without emitting binaries");
-    check_step.dependOn(&exe_check.step);
+    const check_step = b.step("check", "Compile the CLI, fixture tool and tests");
     check_step.dependOn(&mod_tests.step);
     check_step.dependOn(&exe_tests.step);
 
     const run_mod_tests = b.addRunArtifact(mod_tests);
     const run_exe_tests = b.addRunArtifact(exe_tests);
 
-    const verify_fixtures = b.addSystemCommand(&.{"python3"});
-    verify_fixtures.addFileArg(b.path("scripts/generate_independent_fixtures.py"));
-    verify_fixtures.addArg("--check");
+    const fixture_tool = b.addExecutable(.{
+        .name = "generate_independent_fixtures",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/generate_independent_fixtures.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    check_step.dependOn(&fixture_tool.step);
 
-    const cli_tests = b.addSystemCommand(&.{"python3"});
-    cli_tests.addFileArg(b.path("scripts/test_cli.py"));
-    cli_tests.addArtifactArg(exe);
+    const regenerate = b.addRunArtifact(fixture_tool);
+    regenerate.setCwd(b.path("."));
+    b.step("fixtures", "Regenerate independent fixtures").dependOn(&regenerate.step);
+
+    const verify = b.addRunArtifact(fixture_tool);
+    verify.setCwd(b.path("."));
+    verify.addArg("--check");
+    b.step("fixtures:check", "Check independent fixtures without writing").dependOn(&verify.step);
+
+    const cli_options = b.addOptions();
+    cli_options.addOptionPath("truffe_exe", exe.getEmittedBin());
+    cli_options.addOptionPathDirectory("fixtures_dir", b.path("fixtures"));
+    const cli_mod = b.createModule(.{
+        .root_source_file = b.path("tests/cli_test.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    cli_mod.addOptions("paths", cli_options);
+    cli_mod.addImport("truffe", truffe_mod);
+    const cli_tests = b.addTest(.{ .root_module = cli_mod });
+    // The CLI test options already depend on the emitted executable.
+    check_step.dependOn(&cli_tests.step);
 
     const test_step = b.step("test", "Run unit and CLI tests and verify independent fixtures");
-    test_step.dependOn(&verify_fixtures.step);
-    test_step.dependOn(&cli_tests.step);
+    test_step.dependOn(&verify.step);
+    test_step.dependOn(&b.addRunArtifact(cli_tests).step);
     test_step.dependOn(&run_mod_tests.step);
     test_step.dependOn(&run_exe_tests.step);
 }

@@ -1,0 +1,10 @@
+{
+  "schema_version": 2,
+  "sample_count": 4096,
+  "expected": {
+    "sample_index": 1132,
+    "n_id_2": 2,
+    "n_id_1": 335,
+    "pci": 1007
+  }
+}

@@ -23,14 +23,18 @@ pub fn evaluate(truth: manifest.TruthManifest, detection: manifest.DetectionRepo
 
     var report: CompareReport = .{};
     for (detection.candidates) |candidate| {
-        if (candidate.status == .ambiguous) {
+        if (candidate.status == .ambiguous_pss or candidate.status == .ambiguous_sss) {
             report.ambiguous += 1;
             continue;
         }
         if (truth.expected) |expected| {
             if (report.matches == 0 and expected.sample_index == candidate.sample_index and expected.n_id_2 == candidate.n_id_2) {
-                report.matches += 1;
-                continue;
+                // A correct PSS without the requested PCI is a miss, with no false identity claim.
+                if (expected.pci != null and candidate.pci == null) continue;
+                if (candidate.pci == expected.pci and candidate.n_id_1 == expected.n_id_1) {
+                    report.matches += 1;
+                    continue;
+                }
             }
         }
         report.false_alarms += 1;

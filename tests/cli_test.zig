@@ -1,0 +1,397 @@
+const std = @import("std");
+const paths = @import("paths");
+const nr = @import("truffe");
+const manifest = nr.manifest;
+const testing = std.testing;
+const io = testing.io;
+const Args = []const []const u8;
+
+const Cli = struct {
+    tmp: testing.TmpDir,
+    memory: std.heap.ArenaAllocator = .init(testing.allocator),
+
+    fn deinit(self: *Cli) void {
+        self.tmp.cleanup();
+        self.memory.deinit();
+    }
+
+    fn print(self: *Cli, comptime fmt: []const u8, args: anytype) ![]const u8 {
+        return std.fmt.allocPrint(self.memory.allocator(), fmt, args);
+    }
+
+    fn run(self: *Cli, args: Args, exit: u8) ![]const u8 {
+        const arena = self.memory.allocator();
+        const argv = try arena.alloc([]const u8, args.len + 1);
+        argv[0] = try std.Io.Dir.cwd().realPathFileAlloc(io, paths.truffe_exe, arena);
+        @memcpy(argv[1..], args);
+        const result = try std.process.run(arena, io, .{
+            .argv = argv,
+            .cwd = .{ .dir = self.tmp.dir },
+            .timeout = .{ .duration = .{ .clock = .awake, .raw = .fromSeconds(5) } },
+        });
+        errdefer std.debug.print("truffe {s}\n{s}\n", .{ std.mem.join(arena, " ", args) catch args[0], result.stderr });
+        try testing.expectEqual(std.process.Child.Term{ .exited = exit }, result.term);
+        try testing.expectEqualStrings("", if (exit == 0) result.stderr else result.stdout);
+        return if (exit == 0) result.stdout else result.stderr;
+    }
+
+    fn fails(self: *Cli, args: Args, message: []const u8) !void {
+        const diagnostic = try self.run(args, 1);
+        if (std.mem.find(u8, diagnostic, message) == null) {
+            std.debug.print("Expected {s}, got {s}\n", .{ message, diagnostic });
+            return error.UnexpectedDiagnostic;
+        }
+    }
+
+    fn report(self: *Cli, comptime T: type, args: Args) !T {
+        return std.json.parseFromSliceLeaky(T, self.memory.allocator(), try self.run(args, 0), .{});
+    }
+
+    fn write(self: *Cli, path: []const u8, bytes: []const u8) !void {
+        try self.tmp.dir.writeFile(io, .{ .sub_path = path, .data = bytes });
+    }
+
+    fn json(self: *Cli, path: []const u8, value: anytype) !void {
+        try self.write(path, try std.json.Stringify.valueAlloc(self.memory.allocator(), value, .{}));
+    }
+
+    fn read(self: *Cli, path: []const u8) ![]u8 {
+        return self.tmp.dir.readFileAlloc(io, path, self.memory.allocator(), .limited(128 * 1024));
+    }
+
+    fn fixture(self: *Cli, name: []const u8, file: []const u8) ![]const u8 {
+        const path = try self.print("{s}/independent/{s}/{s}", .{ paths.fixtures_dir, name, file });
+        return std.Io.Dir.cwd().realPathFileAlloc(io, path, self.memory.allocator());
+    }
+
+    fn compare(self: *Cli, truth: []const u8, detection: manifest.DetectionReport, expected: nr.compare.CompareReport) !void {
+        try self.json("detection.json", detection);
+        const result = try self.report(nr.compare.CompareReport, &.{ "compare", truth, "detection.json" });
+        try testing.expectEqual(expected, result);
+    }
+};
+
+fn component(bytes: []const u8, i: usize) f64 {
+    return @as(f32, @bitCast(std.mem.readInt(u32, bytes[4 * i ..][0..4], .little)));
+}
+
+test "all independent captures, generated waveforms including prefixes, and blind detection" {
+    const Case = struct {
+        name: []const u8,
+        kind: []const u8 = "pss",
+        start: usize,
+        count: usize,
+        re: f64,
+        im: f64,
+        nid2: u8,
+        pci: ?u16 = null,
+        beta: []const u8 = "1",
+    };
+    for ([_]Case{
+        .{ .name = "nid2_0_idx36", .start = 36, .count = 548, .re = 0, .im = -0.75, .nid2 = 0 },
+        .{ .name = "nid2_1_idx4096", .start = 4096, .count = 8192, .re = 0.5, .im = 0.25, .nid2 = 1 },
+        .{ .name = "nid2_2_idx719", .start = 719, .count = 1536, .re = -0.375, .im = 0.625, .nid2 = 2 },
+        .{ .name = "pci127_pss_sss_idx4096", .kind = "pss_sss", .start = 4096, .count = 8192, .re = 0.5, .im = 0.25, .nid2 = 1, .pci = 127 },
+        .{ .name = "pci127_ssb_idx4096", .kind = "ssb", .start = 4096, .count = 8192, .re = 0.5, .im = 0.25, .nid2 = 1, .pci = 127 },
+        .{ .name = "pci0_ssb_idx584", .kind = "ssb", .start = 584, .count = 3072, .re = 0, .im = -0.75, .nid2 = 0, .pci = 0, .beta = "sqrt2" },
+        .{ .name = "pci502_ssb_idx400", .kind = "ssb", .start = 400, .count = 3072, .re = 0.6, .im = -0.3, .nid2 = 1, .pci = 502, .beta = "sqrt2" },
+        .{ .name = "pci1007_ssb_idx1132", .kind = "ssb", .start = 1132, .count = 4096, .re = -0.375, .im = 0.625, .nid2 = 2, .pci = 1007 },
+    }) |case| {
+        var cli: Cli = .{ .tmp = testing.tmpDir(.{}) };
+        defer cli.deinit();
+        errdefer std.debug.print("Fixture {s}\n", .{case.name});
+        const capture = try cli.fixture(case.name, "capture.json");
+        const inspection = try cli.report(manifest.Inspection, &.{ "inspect", capture });
+        try testing.expectEqual(case.count, inspection.sample_count);
+        try testing.expect(inspection.energy > 0);
+
+        const report = try cli.report(manifest.DetectionReport, &.{ "detect", capture });
+        try testing.expectEqual(2, report.schema_version);
+        try testing.expectEqual(1, report.candidates.len);
+        const peak = report.candidates[0];
+        try testing.expectEqual(case.nid2, peak.n_id_2);
+        try testing.expectEqual(case.start, peak.sample_index);
+        try testing.expectApproxEqAbs(1, peak.score, 1e-12);
+        try testing.expect(peak.competing_nid2 != case.nid2);
+        try testing.expectApproxEqAbs(1.0 / (127.0 * 127.0), peak.competing_nid2_score, 1e-9);
+        try testing.expectEqual(case.pci, peak.pci);
+        if (case.pci) |pci| {
+            try testing.expectEqual(.candidate_pci, peak.status);
+            try testing.expectEqual(pci / 3, peak.n_id_1.?);
+            try testing.expectApproxEqAbs(1, peak.sss_score.?, 1e-12);
+            try testing.expect(peak.competing_nid1_score.? <= 0.02);
+        } else {
+            if (case.count == 8192) {
+                try testing.expectEqual(.pss_only, peak.status);
+            } else try testing.expectEqual(.incomplete_window, peak.status);
+            try testing.expectEqual(null, peak.sss_score);
+        }
+        try cli.compare(try cli.fixture(case.name, "truth.json"), report, .{ .matches = 1 });
+
+        const args = [_][]const u8{
+            "generate",  "out",                                            "--kind",     case.kind,
+            "--samples", try cli.print("{d}", .{case.count}),              "--start",    try cli.print("{d}", .{case.start}),
+            "--n-id-2",  try cli.print("{d}", .{case.nid2}),               "--gain-re",  try cli.print("{d}", .{case.re}),
+            "--gain-im", try cli.print("{d}", .{case.im}),                 "--beta-pss", case.beta,
+            "--n-id-1",  try cli.print("{d}", .{(case.pci orelse 0) / 3}),
+        };
+        const generated = try cli.report(manifest.CaptureManifest, args[0..if (case.pci == null) args.len - 2 else args.len]);
+        try generated.validate();
+        try testing.expectEqual(case.count, generated.sample_count);
+        try testing.expectEqualStrings("samples.cf32", generated.iq_file);
+        try cli.compare("out/truth.json", report, .{ .matches = 1 });
+
+        const expected = try cli.read(try cli.fixture(case.name, "samples.cf32"));
+        const actual = try cli.read("out/samples.cf32");
+        try testing.expectEqual(expected.len, actual.len);
+        for (0..actual.len / 4) |i| try testing.expectApproxEqAbs(component(expected, i), component(actual, i), 1e-9);
+        try cli.tmp.dir.deleteFile(io, "out/truth.json");
+        const blind = try cli.report(manifest.DetectionReport, &.{ "detect", "out/capture.json" });
+        try testing.expectEqual(case.start, blind.candidates[0].sample_index);
+        try testing.expectEqual(case.pci, blind.candidates[0].pci);
+    }
+}
+
+test "silence, impulse and tones inside and outside the band produce no candidates" {
+    const Case = struct { args: Args, energy: f64, phase: ?f64 = null };
+    for ([_]Case{
+        .{ .args = &.{"silence"}, .energy = 0 },
+        .{ .args = &.{ "impulse", "--start", "512" }, .energy = 1 },
+        .{ .args = &.{ "tone", "--tone-bin", "-64" }, .energy = 1024, .phase = -std.math.pi / 4.0 },
+        .{ .args = &.{ "tone", "--tone-bin", "0" }, .energy = 1024, .phase = 0 },
+        .{ .args = &.{ "tone", "--tone-bin", "185" }, .energy = 1024, .phase = 185 * std.math.pi / 256.0 },
+        .{ .args = &.{ "tone", "--tone-bin", "9223372036854775807" }, .energy = 1024, .phase = -std.math.pi / 256.0 },
+    }) |case| {
+        var cli: Cli = .{ .tmp = testing.tmpDir(.{}) };
+        defer cli.deinit();
+        const args = try std.mem.concat(cli.memory.allocator(), []const u8, &.{
+            &.{ "generate", "out", "--samples", "1024", "--kind" }, case.args,
+        });
+        _ = try cli.report(manifest.CaptureManifest, args);
+        const info = try cli.report(manifest.Inspection, &.{ "inspect", "out/capture.json" });
+        try testing.expectApproxEqAbs(case.energy, info.energy, 1e-4);
+        const data = try cli.read("out/samples.cf32");
+        if (case.energy == 1) {
+            try testing.expectEqual(1, component(data, 1024));
+            try testing.expectEqual(0, component(data, 1025));
+        }
+        if (case.phase) |phase|
+            try testing.expectApproxEqAbs(phase, std.math.atan2(component(data, 3), component(data, 2)), 1e-7);
+        const report = try cli.report(manifest.DetectionReport, &.{ "detect", "out/capture.json" });
+        try testing.expectEqual(0, report.candidates.len);
+        try cli.compare("out/truth.json", report, .{});
+    }
+}
+
+fn rejectedByBoth(cli: *Cli, message: []const u8) !void {
+    for ([_][]const u8{ "inspect", "detect" }) |cmd| try cli.fails(&.{ cmd, "capture.json" }, message);
+}
+
+test "reject unsupported capture headers, truth fields and unsafe I/Q paths" {
+    var cli: Cli = .{ .tmp = testing.tmpDir(.{}) };
+    defer cli.deinit();
+    const base = manifest.CaptureManifest.init(2);
+    try cli.write("samples.cf32", &@as([16]u8, @splat(0)));
+    const full = try cli.tmp.dir.realPathFileAlloc(io, "samples.cf32", cli.memory.allocator());
+    inline for (.{
+        .{ "schema_version", 1, "UnsupportedSchema" },
+        .{ "profile", "other", "UnsupportedProfile" },
+        .{ "sample_format", "ci32_le", "UnsupportedSampleFormat" },
+        .{ "sample_rate_hz", 15360000, "UnsupportedSampleRate" },
+        .{ "sample_count", 1, "SampleCountMismatch" },
+        .{ "iq_file", "../samples.cf32", "InvalidIqFile" },
+        .{ "iq_file", full, "InvalidIqFile" },
+    }) |case| {
+        var bad = base;
+        @field(bad, case[0]) = case[1];
+        try cli.json("capture.json", bad);
+        try rejectedByBoth(&cli, case[2]);
+    }
+    const clean = try std.json.Stringify.valueAlloc(cli.memory.allocator(), base, .{});
+    try cli.write("capture.json", try cli.print("{{\"expected\":null,{s}", .{clean[1..]}));
+    try rejectedByBoth(&cli, "UnknownField");
+}
+
+test "I/Q file length, non-finite components, symlink, FIFO and JSON size boundaries" {
+    var cli: Cli = .{ .tmp = testing.tmpDir(.{}) };
+    defer cli.deinit();
+    const dir = cli.tmp.dir;
+    const iq = "samples.cf32";
+    try cli.json("capture.json", manifest.CaptureManifest.init(2));
+    var samples: [16]u8 = @splat(0);
+    try cli.write(iq, samples[0..8]);
+    try rejectedByBoth(&cli, "SampleCountMismatch");
+    try cli.write(iq, samples[0..15]);
+    try rejectedByBoth(&cli, "TruncatedSamplePair");
+    std.mem.writeInt(u32, samples[12..], @bitCast(std.math.nan(f32)), .little);
+    try cli.write(iq, &samples);
+    try rejectedByBoth(&cli, "NonFiniteSample");
+    @memset(&samples, 0);
+    std.mem.writeInt(u32, samples[0..4], @bitCast(std.math.inf(f32)), .little);
+    try cli.write(iq, &samples);
+    try rejectedByBoth(&cli, "NonFiniteSample");
+
+    {
+        const file = try dir.createFile(io, iq, .{});
+        defer file.close(io);
+        try file.setLength(io, 16 * 1024 * 1024 + 8);
+    }
+    try rejectedByBoth(&cli, "CaptureTooLarge");
+    try dir.deleteFile(io, iq);
+    try dir.symLink(io, "capture.json", iq, .{});
+    try rejectedByBoth(&cli, "NotRegularFile");
+    try dir.deleteFile(io, iq);
+    const linux = std.os.linux;
+    try testing.expectEqual(0, linux.mknodat(dir.handle, iq, linux.S.IFIFO | 0o600, 0));
+    try rejectedByBoth(&cli, "NotRegularFile");
+    try dir.deleteFile(io, iq);
+
+    @memset(&samples, 0);
+    try cli.write(iq, &samples);
+    var padded: [65537]u8 = @splat(' ');
+    const clean = try cli.read("capture.json");
+    @memcpy(padded[0..clean.len], clean);
+    try cli.write("capture.json", padded[0..65536]);
+    const info = try cli.report(manifest.Inspection, &.{ "inspect", "capture.json" });
+    try testing.expectEqual(2, info.sample_count);
+    try cli.write("capture.json", &padded);
+    try rejectedByBoth(&cli, "StreamTooLong");
+}
+
+test "compare separates missed identities, false alarms and ambiguity" {
+    var cli: Cli = .{ .tmp = testing.tmpDir(.{}) };
+    defer cli.deinit();
+    const pss = try cli.fixture("nid2_1_idx4096", "truth.json");
+    const pci = try cli.fixture("pci127_pss_sss_idx4096", "truth.json");
+    const pss_result = try cli.report(manifest.DetectionReport, &.{ "detect", try cli.fixture("nid2_1_idx4096", "capture.json") });
+    const pci_result = try cli.report(manifest.DetectionReport, &.{ "detect", try cli.fixture("pci127_pss_sss_idx4096", "capture.json") });
+    try cli.compare(pss, pci_result, .{ .misses = 1, .false_alarms = 1 });
+    try cli.compare(pci, pss_result, .{ .misses = 1 });
+
+    var peak = pss_result.candidates[0];
+    const report: manifest.DetectionReport = .{ .schema_version = 2, .sample_count = 8192, .candidates = (&peak)[0..1] };
+    peak.status = .incomplete_window;
+    try cli.compare(pci, report, .{ .misses = 1 });
+    peak.sample_index += 1;
+    try cli.compare(pss, report, .{ .misses = 1, .false_alarms = 1 });
+
+    peak = pss_result.candidates[0];
+    peak.status = .ambiguous_pss;
+    peak.competing_nid2_score = 0.9;
+    try cli.compare(pss, report, .{ .misses = 1, .ambiguous = 1 });
+
+    peak = pci_result.candidates[0];
+    peak.n_id_1 = 43;
+    peak.pci = 130;
+    try cli.compare(pci, report, .{ .misses = 1, .false_alarms = 1 });
+    peak.n_id_1 = null;
+    peak.pci = null;
+    peak.status = .ambiguous_sss;
+    peak.sss_score = 0.5;
+    peak.competing_nid1_score = 0.46;
+    try cli.compare(pci, report, .{ .misses = 1, .ambiguous = 1 });
+    try cli.fails(&.{ "compare", try cli.fixture("nid2_2_idx719", "truth.json"), "detection.json" }, "SampleCountMismatch");
+}
+
+test "compare rejects inconsistent or incomplete SSS evidence and truth" {
+    var cli: Cli = .{ .tmp = testing.tmpDir(.{}) };
+    defer cli.deinit();
+    const truth = try cli.fixture("pci127_ssb_idx4096", "truth.json");
+    const original = try cli.report(manifest.DetectionReport, &.{ "detect", try cli.fixture("pci127_ssb_idx4096", "capture.json") });
+    var peak = original.candidates[0];
+    const report: manifest.DetectionReport = .{ .schema_version = 2, .sample_count = 8192, .candidates = (&peak)[0..1] };
+    inline for (.{
+        .{ "pci", null },
+        .{ "pci", 128 },
+        .{ "n_id_1", 336 },
+        .{ "sss_score", null },
+        .{ "sss_score", 1.1 },
+        .{ "competing_nid1", 42 },
+        .{ "competing_nid1", 336 },
+        .{ "competing_nid1_score", -0.5 },
+        .{ "sss_score", 0.0 },
+        .{ "status", .ambiguous_sss },
+        .{ "status", .pss_only },
+    }) |case| {
+        peak = original.candidates[0];
+        @field(peak, case[0]) = case[1];
+        try cli.json("report.json", report);
+        try cli.fails(&.{ "compare", truth, "report.json" }, "InvalidCandidate");
+    }
+    peak.n_id_1 = null;
+    peak.pci = null;
+    try cli.json("report.json", report);
+    try cli.fails(&.{ "compare", truth, "report.json" }, "InvalidCandidate");
+    peak.status = .ambiguous_sss;
+    peak.competing_nid1 = null;
+    try cli.json("report.json", report);
+    try cli.fails(&.{ "compare", truth, "report.json" }, "InvalidCandidate");
+
+    try cli.json("report.json", original);
+    for ([_]manifest.TruthManifest{
+        .{ .schema_version = 2, .sample_count = 8192, .expected = .{ .sample_index = 4096, .n_id_2 = 1, .pci = 127 } },
+        .{ .schema_version = 2, .sample_count = 8192, .expected = .{ .sample_index = 4096, .n_id_2 = 1, .n_id_1 = 42 } },
+        .{ .schema_version = 2, .sample_count = 8192, .expected = .{ .sample_index = 4096, .n_id_2 = 1, .n_id_1 = 42, .pci = 128 } },
+        .{ .schema_version = 2, .sample_count = 8192, .expected = .{ .sample_index = 8192 - 1607, .n_id_2 = 1, .n_id_1 = 42, .pci = 127 } },
+    }) |invalid| {
+        try cli.json("truth.json", invalid);
+        try cli.fails(&.{ "compare", "truth.json", "report.json" }, "InvalidTruth");
+    }
+}
+
+fn column(csv: []const u8, name: []const u8) ![]const u8 {
+    var lines = std.mem.tokenizeScalar(u8, csv, '\n');
+    var names = std.mem.splitScalar(u8, lines.next() orelse return error.MissingHeader, ',');
+    var values = std.mem.splitScalar(u8, lines.next() orelse return error.MissingRow, ',');
+    while (names.next()) |header| {
+        const value = values.next() orelse return error.MissingColumn;
+        if (std.mem.eql(u8, header, name)) return std.mem.trim(u8, value, "\"");
+    }
+    return error.UnknownColumn;
+}
+
+test "CSV columns preserve missing evidence and candidate identities" {
+    var cli: Cli = .{ .tmp = testing.tmpDir(.{}) };
+    defer cli.deinit();
+    const capture = "data/capture.json";
+    const generated = try cli.run(&.{ "generate", "data", "--format", "csv" }, 0);
+    try testing.expectEqualStrings("samples.cf32", try column(generated, "iq_file"));
+    const info = try cli.run(&.{ "inspect", capture, "--format", "csv" }, 0);
+    try testing.expectEqualStrings("8192", try column(info, "sample_count"));
+    const pss = try cli.run(&.{ "detect", capture, "--format", "csv" }, 0);
+    try testing.expectEqualStrings("4096", try column(pss, "sample_index"));
+    for ([_][]const u8{ "n_id_1", "pci", "sss_score", "competing_nid1", "competing_nid1_score" }) |field|
+        try testing.expectEqualStrings("", try column(pss, field));
+    try testing.expectEqualStrings("pss_only", try column(pss, "status"));
+    try cli.write("detection.json", try cli.run(&.{ "detect", capture }, 0));
+    const compared = try cli.run(&.{ "compare", "data/truth.json", "detection.json", "--format", "csv" }, 0);
+    try testing.expectEqualStrings("1", try column(compared, "matches"));
+
+    _ = try cli.run(&.{ "generate", "full", "--kind", "ssb" }, 0);
+    const full = try cli.run(&.{ "detect", "full/capture.json", "--format", "csv" }, 0);
+    try testing.expectEqualStrings("2", try column(full, "schema_version"));
+    try testing.expectEqualStrings("42", try column(full, "n_id_1"));
+    try testing.expectEqualStrings("127", try column(full, "pci"));
+    try testing.expectEqualStrings("candidate_pci", try column(full, "status"));
+}
+
+test "help flags, invalid options and leading dashes never create output directories" {
+    var cli: Cli = .{ .tmp = testing.tmpDir(.{}) };
+    defer cli.deinit();
+    for ([_]Args{ &.{"--help"}, &.{ "generate", "--help" }, &.{ "generate", "-h", "--format", "csv" } }) |args|
+        try testing.expect(std.mem.find(u8, try cli.run(args, 0), "generate") != null);
+    try testing.expect(std.mem.find(u8, try cli.run(&.{"--version"}, 0), "truffe") != null);
+    for ([_]Args{
+        &.{"unknown"},
+        &.{"detect"},
+        &.{ "generate", "-x" },
+        &.{ "inspect", "invalid", "--format", "xml" },
+        &.{ "generate", "bad", "--n-id-1", "42" },
+        &.{ "generate", "bad", "--beta-pss", "2" },
+    }) |args| _ = try cli.run(args, 2);
+    try cli.fails(&.{ "generate", "bad", "--n-id-2", "3" }, "InvalidCellId");
+    try cli.fails(&.{ "generate", "bad", "--kind", "ssb", "--n-id-1", "336" }, "InvalidCellId");
+    try cli.fails(&.{ "generate", "bad", "--kind", "ssb", "--start", "36", "--samples", "2191" }, "IncompletePssBurst");
+    for ([_][]const u8{ "--help", "-h", "-x", "bad" }) |name|
+        try testing.expectError(error.FileNotFound, cli.tmp.dir.access(io, name, .{}));
+}
