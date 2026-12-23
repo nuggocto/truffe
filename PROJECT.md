@@ -185,13 +185,13 @@ traffic, MIMO, beam tracking, uplink, real-time SDR streaming, and transmission.
 
 ### Phase 1 — Scalar PSS detection, `0.0.1`
 
-- [ ] Set up the Zig package, Apache-2.0 license, CI, and pinned TS
+- [x] Set up the Zig package, Apache-2.0 license, CI, and pinned TS
       38.211/38.213 editions. Gather independent exact PSS/SSS vectors.
-- [ ] Implement PSS generation, scalar `f64` complex ops, direct correlation,
+- [x] Implement PSS generation, scalar `f64` complex ops, direct correlation,
       energy/score gating, and a tiny zero-CFO test waveform generator.
-- [ ] Detect all three `N_ID_2` identities across unknown offsets and complex
+- [x] Detect all three `N_ID_2` identities across unknown offsets and complex
       gains, reporting sample index, `N_ID_2`, score, and `PssOnly` status.
-- [ ] Test silence, impulse, unrelated tone, wrong profile, truncated files,
+- [x] Test silence, impulse, unrelated tone, wrong profile, truncated files,
       and NaN/Inf inputs, plus independent fixtures through the CLI.
 
 **Done when:** the CLI finds known PSS signals at expected sample indexes and
@@ -199,15 +199,15 @@ rejects negative fixtures cleanly.
 
 ### Phase 2 — OFDM extraction and SSS identification, `0.0.2`
 
-- [ ] Implement a fixed 512-point radix-2 FFT and validate it against a small
+- [x] Implement a fixed 512-point radix-2 FFT and validate it against a small
       direct DFT (signs, scaling, bin order, Parseval energy, inverse round
       trip).
-- [ ] Extract the SSS symbol at the exact Case-A offset, search all 336
+- [x] Extract the SSS symbol at the exact Case-A offset, search all 336
       hypotheses with non-coherent normalized correlation, apply a separate SSS
       threshold/margin, and report candidate PCI.
-- [ ] Pass PCI 127 and noiseless checks over all 1,008 PCIs, plus missing-SSS
+- [x] Pass PCI 127 and noiseless checks over all 1,008 PCIs, plus missing-SSS
       and competing-distractor cases.
-- [ ] Test against independent complete-SSB IQ fixtures (including PBCH energy).
+- [x] Test against independent complete-SSB IQ fixtures (including PBCH energy).
 
 **Done when:** the receiver identifies cells blind from IQ samples without
 inventing a PCI when SSS is missing or ambiguous.
