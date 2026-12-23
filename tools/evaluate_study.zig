@@ -6,20 +6,23 @@ const gen = nr.generator;
 const schema = nr.manifest.schema_version;
 const Writer = std.Io.Writer;
 
-const count = 38_400;
+const Profile = enum { @"5ms", @"20ms" };
 const cfos = [_]f64{ -7500, -3750, -1250, 0, 1250, 3750, 7500 };
 const snrs = [_]f64{ -10, -8, -6, -4, -2, 0, 3, 6, 10 };
 const repeats = 3;
 
 const Study = struct {
     samples: []nr.Complex,
-    templates: *const nr.nr_sync.PssTemplates,
-    scratch: []detector.Peak,
+    correlator: *const detector.FftCorrelator,
+    workspace: *detector.Workspace,
+    fallback_windows: usize = 0,
     candidates: [detector.max_candidates]detector.Candidate = undefined,
 
     fn run(self: *Study, waveform: gen.Waveform) !detector.SearchResult {
         try gen.generate(waveform, self.samples);
-        return detector.search(self.samples, self.templates, self.scratch, &self.candidates);
+        const result = detector.search(self.samples, self.correlator, self.workspace, &self.candidates);
+        self.fallback_windows += result.fallback_windows;
+        return result;
     }
 
     fn trialKind(
@@ -34,7 +37,7 @@ const Study = struct {
         const rng = prng.random();
         const pci = rng.uintLessThan(u16, nr.pci_count);
         const burst: gen.Burst = .{
-            .pss_useful_start = rng.intRangeAtMost(usize, 36, count - 2156 - 44),
+            .pss_useful_start = rng.intRangeAtMost(usize, 36, self.samples.len - 2156 - 44),
             .gain = nr.Complex.expI(rng.float(f64) * 2 * std.math.pi).scale(0.5),
             .n_id_1 = pci / 3,
             .n_id_2 = @intCast(pci % 3),
@@ -47,14 +50,14 @@ const Study = struct {
         const result = try self.run(waveform);
         return .{
             .max_score = result.max_score,
-            .truth = .{ .schema_version = schema, .sample_count = count, .expected = .{
+            .truth = .{ .schema_version = schema, .sample_count = self.samples.len, .expected = .{
                 .sample_index = burst.pss_useful_start,
                 .n_id_1 = if (kind == .ssb) burst.n_id_1 else null,
                 .n_id_2 = burst.n_id_2,
                 .pci = if (kind == .ssb) pci else null,
                 .cfo_hz = cfo,
             } },
-            .detection = .{ .schema_version = schema, .sample_count = count, .candidates = result.candidates },
+            .detection = .{ .schema_version = schema, .sample_count = self.samples.len, .candidates = result.candidates },
         };
     }
 
@@ -81,9 +84,9 @@ fn noiseStudy(study: *Study, w: *Writer, first: u64, comptime n: usize) !void {
     for (&scores, first..) |*score, seed| {
         const result = try study.run(.{ .noise = .{ .seed = seed } });
         score.* = result.max_score;
-        const report = try nr.compare.evaluate(.{ .schema_version = schema, .sample_count = count, .expected = null }, .{
+        const report = try nr.compare.evaluate(.{ .schema_version = schema, .sample_count = study.samples.len, .expected = null }, .{
             .schema_version = schema,
-            .sample_count = count,
+            .sample_count = study.samples.len,
             .candidates = result.candidates,
         });
         alarms += report.false_alarms;
@@ -96,7 +99,7 @@ fn noiseStudy(study: *Study, w: *Writer, first: u64, comptime n: usize) !void {
     if (alarms != 0) return error.NoiseFalseAlarm;
 }
 
-fn calibrationSssStudy(study: *Study, w: *Writer) !void {
+fn calibrationSssStudy(study: *Study, w: *Writer, first_pss: u64, first_ssb: u64) !void {
     const n = cfos.len * repeats;
 
     // PSS-only bursts with AWGN exercise the SSS detector on pure noise in the SSS symbol.
@@ -104,7 +107,7 @@ fn calibrationSssStudy(study: *Study, w: *Writer) !void {
     var pss_only_margins: [n]f64 = undefined;
     var pss_only_hits: usize = 0;
     var invented_pci: usize = 0;
-    var seed: u64 = 1100;
+    var seed = first_pss;
     var idx: usize = 0;
     for (cfos) |hz| {
         for (0..repeats) |_| {
@@ -124,13 +127,13 @@ fn calibrationSssStudy(study: *Study, w: *Writer) !void {
     }
     const med_noise_sss = median(&pss_only_scores);
     const med_noise_margin = median(&pss_only_margins);
-    try w.print("cal pss_only seeds 1100..{d} snr=3 hits={d}/{d} invented_pci={d} sss_noise med/max {d:.4}/{d:.4} margin med/max {d:.2}/{d:.2}\n", .{
-        seed - 1, pss_only_hits, n, invented_pci, med_noise_sss, pss_only_scores[n - 1], med_noise_margin, pss_only_margins[n - 1],
+    try w.print("cal pss_only seeds {d}..{d} snr=3 hits={d}/{d} invented_pci={d} sss_noise med/max {d:.4}/{d:.4} margin med/max {d:.2}/{d:.2}\n", .{
+        first_pss, seed - 1, pss_only_hits, n, invented_pci, med_noise_sss, pss_only_scores[n - 1], med_noise_margin, pss_only_margins[n - 1],
     });
     if (invented_pci != 0) return error.CalibrationInventedPci;
 
     // Positive calibration SSBs at -6 and -4 dB verify PSS and SSS margins separately from held-out seeds.
-    seed = 1140;
+    seed = first_ssb;
     for ([_]f64{ -6, -4 }) |snr| {
         var pss_scores: [n]f64 = undefined;
         var sss_scores: [n]f64 = undefined;
@@ -185,9 +188,9 @@ const Errors = struct {
     }
 };
 
-fn sweep(study: *Study, w: *Writer) !void {
+fn sweep(study: *Study, w: *Writer, first: u64) !void {
     const n = cfos.len * repeats;
-    var seed: u64 = 2100;
+    var seed = first;
     try w.print("SSB seeds {d}..{d}, tolerance 2 samples, {d} trials per CFO (Hz):", .{ seed, seed + snrs.len * n - 1, repeats });
     for (cfos) |hz| try w.print(" {d}", .{hz});
     try w.writeAll("\nSNR hits rate% miss wrong FA/cap ambiguous |dt|mean max CFO_RMSE max CP_RMSE hits_by_CFO\n");
@@ -319,12 +322,23 @@ fn multipath(study: *Study, w: *Writer) !void {
 
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
+    const args = try init.minimal.args.toSlice(arena);
+    const profile: Profile = if (args.len == 1)
+        .@"5ms"
+    else if (args.len == 3 and std.mem.eql(u8, args[1], "--profile"))
+        std.meta.stringToEnum(Profile, args[2]) orelse return error.InvalidProfile
+    else
+        return error.InvalidArguments;
+    const count: usize = if (profile == .@"5ms") 38_400 else 153_600;
+
     const templates = try arena.create(nr.nr_sync.PssTemplates);
     templates.init();
+    const correlator = try arena.create(detector.FftCorrelator);
+    correlator.init(templates);
     var study: Study = .{
-        .templates = templates,
+        .correlator = correlator,
         .samples = try arena.alloc(nr.Complex, count),
-        .scratch = try arena.alloc(detector.Peak, detector.windowCount(count)),
+        .workspace = try arena.create(detector.Workspace),
     };
     var buffer: [4096]u8 = undefined;
     var file: std.Io.File.Writer = .init(.stdout(), init.io, &buffer);
@@ -333,9 +347,21 @@ pub fn main(init: std.process.Init) !void {
         @tagName(builtin.mode), count, detector.min_score, detector.min_nid2_margin, detector.min_sss_score, detector.min_sss_margin,
     });
     try w.flush();
-    try noiseStudy(&study, w, 1000, 20);
-    try calibrationSssStudy(&study, w);
-    try noiseStudy(&study, w, 2000, 30);
-    try sweep(&study, w);
-    try multipath(&study, w);
+    switch (profile) {
+        .@"5ms" => {
+            try noiseStudy(&study, w, 1000, 20);
+            try calibrationSssStudy(&study, w, 1100, 1140);
+            try noiseStudy(&study, w, 2000, 30);
+            try sweep(&study, w, 2100);
+            try multipath(&study, w);
+        },
+        .@"20ms" => {
+            try noiseStudy(&study, w, 20_000, 50);
+            try calibrationSssStudy(&study, w, 20_100, 20_200);
+            try noiseStudy(&study, w, 21_000, 100);
+            try sweep(&study, w, 21_100);
+        },
+    }
+    try w.print("fallback_windows={d}\n", .{study.fallback_windows});
+    try w.flush();
 }

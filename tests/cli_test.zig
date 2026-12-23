@@ -549,3 +549,31 @@ test "tolerant comparison chooses the nearest correct PCI and resolves equidista
     peaks[0].cfo_hz = std.math.nan(f64);
     try testing.expectError(error.InvalidCandidate, report.validate());
 }
+
+test "inspect and detect read a burst across the 64 KiB boundary and reject a non-finite tail" {
+    var cli: Cli = .{ .tmp = testing.tmpDir(.{}) };
+    defer cli.deinit();
+    const arena = cli.memory.allocator();
+    const samples = try arena.alloc(nr.Complex, nr.iq.chunk_samples + 300);
+    const start = nr.iq.chunk_samples - 212;
+    try nr.generator.generate(.{ .pss = .{
+        .pss_useful_start = start,
+        .n_id_2 = 2,
+        .gain = .{ .re = 1 },
+    } }, samples);
+    const bytes = try arena.alloc(u8, samples.len * nr.iq.pair_bytes);
+    try nr.iq.encode(samples, bytes);
+    try cli.write("samples.cf32", bytes);
+    try cli.json("capture.json", manifest.CaptureManifest.init(samples.len));
+
+    try nr.iq.decode(bytes, samples);
+    const info = try cli.report(manifest.Inspection, &.{ "inspect", "capture.json" });
+    try testing.expectEqualDeep(manifest.Inspection.inspect(samples), info);
+    const report = try cli.report(manifest.DetectionReport, &.{ "detect", "capture.json" });
+    try testing.expectEqual(1, report.candidates.len);
+    try testing.expectEqual(start, report.candidates[0].sample_index);
+
+    std.mem.writeInt(u32, bytes[bytes.len - 4 ..][0..4], @bitCast(std.math.inf(f32)), .little);
+    try cli.write("samples.cf32", bytes);
+    try rejectedByBoth(&cli, "NonFiniteSample");
+}

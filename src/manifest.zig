@@ -175,21 +175,36 @@ pub const Inspection = struct {
     energy: f64,
     peak_magnitude: f64,
 
-    pub fn inspect(samples: []const nr.Complex) Inspection {
-        var energy: f64 = 0;
-        var peak: f64 = 0;
-        for (samples) |x| {
-            energy += x.magSq();
-            peak = @max(peak, x.magSq());
+    pub const Accumulator = struct {
+        count: usize = 0,
+        energy: f64 = 0,
+        peak_power: f64 = 0,
+
+        pub fn add(self: *Accumulator, samples: []const nr.Complex) void {
+            for (samples) |x| {
+                const power = x.magSq();
+                self.energy += power;
+                self.peak_power = @max(self.peak_power, power);
+            }
+            self.count += samples.len;
         }
-        return .{
-            .schema_version = schema_version,
-            .profile = profile.name,
-            .sample_rate_hz = profile.sample_rate_hz,
-            .sample_count = samples.len,
-            .energy = energy,
-            .peak_magnitude = @sqrt(peak),
-        };
+
+        pub fn finish(self: Accumulator) Inspection {
+            return .{
+                .schema_version = schema_version,
+                .profile = profile.name,
+                .sample_rate_hz = profile.sample_rate_hz,
+                .sample_count = self.count,
+                .energy = self.energy,
+                .peak_magnitude = @sqrt(self.peak_power),
+            };
+        }
+    };
+
+    pub fn inspect(samples: []const nr.Complex) Inspection {
+        var accumulator: Accumulator = .{};
+        accumulator.add(samples);
+        return accumulator.finish();
     }
 
     fn writeCsv(self: Inspection, writer: *Writer) !void {

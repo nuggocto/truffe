@@ -72,7 +72,7 @@ fn derotate(symbol: *Symbol, window: *const Symbol, hz: f64) void {
     for (symbol, window, 0..) |*y, x, k| y.* = x.mul(nr.nr_sync.correction(hz, k));
 }
 
-fn estimateCfo(window: *const Symbol, templates: *const PssTemplates, peak: Peak) f64 {
+pub fn estimateCfo(window: *const Symbol, templates: *const PssTemplates, peak: Peak) f64 {
     const coarse = coarse_cfo_grid[peak.cfo_idx];
     const rotated = &templates.rotated_conjugates[peak.cfo_idx][peak.n_id_2];
     const first = coarse + (splitOffset(window, rotated) orelse return coarse);
@@ -196,7 +196,13 @@ pub fn windowCount(sample_count: usize) usize {
     return sample_count -| (size - 1);
 }
 
-fn scoreWindow(templates: *const PssTemplates, window: *const Symbol, index: usize) ?Peak {
+fn directCorrelation(window: *const Symbol, reference: *const Symbol) Complex {
+    var correlation: Complex = .{};
+    for (window, reference) |x, r| correlation = correlation.add(x.mul(r));
+    return correlation;
+}
+
+pub fn scoreWindow(templates: *const PssTemplates, window: *const Symbol, index: usize) ?Peak {
     // Recomputing energy prevents subtraction drift after a strong signal leaves the window.
     var energy: f64 = 0;
     for (window) |x| energy += x.magSq();
@@ -209,8 +215,7 @@ fn scoreWindow(templates: *const PssTemplates, window: *const Symbol, index: usi
     var best_score: f64 = -1;
     for (&templates.rotated_conjugates, 0..) |*bank, f| {
         for (bank, templates.energies, 0..) |*reference, ref_energy, id| {
-            var correlation: Complex = .{};
-            for (window, reference) |x, r| correlation = correlation.add(x.mul(r));
+            const correlation = directCorrelation(window, reference);
             const normalized = correlation.magSq() / (energy * ref_energy);
             if (!std.math.isFinite(normalized)) return null;
             const score = @min(1.0, normalized);
@@ -238,9 +243,9 @@ fn scoreWindow(templates: *const PssTemplates, window: *const Symbol, index: usi
     };
 }
 
-fn selectPeaks(peaks: []Peak) []const Peak {
+fn selectPeaks(comptime T: type, peaks: []T) []const T {
     // A later stronger peak can suppress a middle peak and restore an earlier neighbor.
-    std.mem.sortUnstable(Peak, peaks, {}, Peak.better);
+    std.mem.sortUnstable(T, peaks, {}, T.better);
     var count: usize = 0;
     next: for (peaks) |peak| {
         for (peaks[0..count]) |chosen| {
@@ -255,22 +260,23 @@ fn selectPeaks(peaks: []Peak) []const Peak {
 }
 
 /// Scratch needs one entry per complete window. The returned slice borrows out.
-pub fn detect(
+pub fn detectDirect(
     samples: []const Complex,
     templates: *const PssTemplates,
     scratch: []Peak,
     out: *[max_candidates]Candidate,
 ) ![]const Candidate {
-    return (try search(samples, templates, scratch, out)).candidates;
+    return (try searchDirect(samples, templates, scratch, out)).candidates;
 }
 
 pub const SearchResult = struct {
     candidates: []const Candidate,
     max_score: f64,
+    fallback_windows: usize = 0,
 };
 
 /// Includes the strongest PSS score before thresholding for noise calibration.
-pub fn search(
+pub fn searchDirect(
     samples: []const Complex,
     templates: *const PssTemplates,
     scratch: []Peak,
@@ -288,12 +294,223 @@ pub fn search(
         scratch[count] = peak;
         count += 1;
     }
-    const selected = selectPeaks(scratch[0..count]);
+    const selected = selectPeaks(Peak, scratch[0..count]);
+    return .{ .candidates = buildCandidates(samples, templates, selected, out), .max_score = max_score };
+}
+
+pub const fft_block_size = 2048;
+pub const fft_valid_step = fft_block_size - size + 1;
+pub const max_peak_entries = 8192;
+// Each accepted offset covers at most 2R-1 distinct offsets, including itself.
+// Seven such neighborhoods cannot cover the entire retained prefix.
+pub const exact_retained_peaks = (max_candidates - 1) * (2 * suppression_radius - 1) + 1;
+const dynamic_range_fallback_ratio: f64 = 1e-4;
+const threshold_guard: f64 = 1e-9;
+const Block = nr.fft.SplitBlock(fft_block_size);
+
+const PeakEntry = struct {
+    score: f64,
+    sample_index: usize,
+
+    fn better(_: void, a: PeakEntry, b: PeakEntry) bool {
+        if (a.score != b.score) return a.score > b.score;
+        return a.sample_index < b.sample_index;
+    }
+};
+
+/// Reusable across searches. No initialization or clearing required by the caller.
+pub const Workspace = struct {
+    x_block: Block,
+    y_block: Block,
+    win_energy: [fft_valid_step]f64,
+    prefix: [size]f64,
+    suffix: [size]f64,
+    block_max_score: [fft_valid_step]f64 align(64),
+    peaks: [max_peak_entries]PeakEntry,
+
+    fn unpack(self: *Workspace, samples: []const Complex) f64 {
+        var energy: f64 = 0;
+        for (samples, 0..) |x, i| {
+            self.x_block.re[i] = x.re;
+            self.x_block.im[i] = x.im;
+            // A non-finite component always makes this sum non-finite.
+            energy += x.magSq();
+        }
+        @memset(self.x_block.re[samples.len..], 0);
+        @memset(self.x_block.im[samples.len..], 0);
+        return energy;
+    }
+
+    fn windowEnergies(self: *Workspace, samples: []const Complex) void {
+        const valid = windowCount(samples.len);
+        var base: usize = 0;
+        while (base < valid) : (base += size) {
+            // A window is a suffix of this chunk plus a prefix of the next.
+            // Neither sum carries a strong or invalid sample beyond its last window.
+            var sum: f64 = 0;
+            var j: usize = size;
+            while (j > 0) {
+                j -= 1;
+                sum += samples[base + j].magSq();
+                self.suffix[j] = sum;
+            }
+            const count = @min(size, valid - base);
+            self.prefix[0] = 0;
+            for (1..count) |k|
+                self.prefix[k] = self.prefix[k - 1] + samples[base + size + k - 1].magSq();
+            for (0..count) |k|
+                self.win_energy[base + k] = self.suffix[k] + self.prefix[k];
+        }
+    }
+
+    fn retain(self: *Workspace, count: *usize, entry: PeakEntry) void {
+        self.peaks[count.*] = entry;
+        count.* += 1;
+        if (count.* == max_peak_entries) {
+            std.mem.sortUnstable(PeakEntry, &self.peaks, {}, PeakEntry.better);
+            count.* = exact_retained_peaks;
+        }
+    }
+};
+
+pub const FftCorrelator = FftCorrelatorWithLanes(nr.fft.default_simd_lanes);
+
+pub fn FftCorrelatorWithLanes(comptime lanes: usize) type {
+    const Fft = nr.fft.CorrelationPlan(fft_block_size, lanes);
+    return struct {
+        const Self = @This();
+        templates: *const PssTemplates,
+        inv_energies: [nr.n_id_2_count]f64,
+        spectra: [coarse_cfo_grid.len][nr.n_id_2_count]Block,
+
+        /// The template bank must outlive the correlator and remain unchanged.
+        pub fn init(self: *Self, templates: *const PssTemplates) void {
+            self.templates = templates;
+            for (&self.inv_energies, templates.energies) |*inv, energy| inv.* = 1.0 / energy;
+            for (&self.spectra, &templates.rotated_conjugates) |*bank, *references| {
+                for (bank, references) |*r, *conjugates| {
+                    // The direct bank stores conj(r). The spectral product needs conj(FFT(r)).
+                    for (conjugates, 0..) |x, i| {
+                        r.re[i] = x.re;
+                        r.im[i] = -x.im;
+                    }
+                    @memset(r.re[size..], 0);
+                    @memset(r.im[size..], 0);
+                    Fft.prepareReference(r);
+                }
+            }
+        }
+
+        fn scoreBlock(self: *const Self, ws: *Workspace, valid: usize) void {
+            @memset(ws.block_max_score[0..valid], 0);
+            for (&self.spectra) |*bank| {
+                for (bank, self.inv_energies) |*reference, inv_energy| {
+                    Fft.correlate(&ws.x_block, reference, &ws.y_block);
+                    // Defer window-energy division until after all 21 hypotheses.
+                    var i: usize = 0;
+                    if (lanes > 1) {
+                        const Vec = @Vector(lanes, f64);
+                        const scale: Vec = @splat(inv_energy);
+                        while (i + lanes <= valid) : (i += lanes) {
+                            const re: Vec = ws.y_block.re[i..][0..lanes].*;
+                            const im: Vec = ws.y_block.im[i..][0..lanes].*;
+                            const cur: Vec = ws.block_max_score[i..][0..lanes].*;
+                            ws.block_max_score[i..][0..lanes].* = @max(cur, (re * re + im * im) * scale);
+                        }
+                    }
+                    while (i < valid) : (i += 1) {
+                        const re = ws.y_block.re[i];
+                        const im = ws.y_block.im[i];
+                        ws.block_max_score[i] = @max(ws.block_max_score[i], (re * re + im * im) * inv_energy);
+                    }
+                }
+            }
+            for (ws.block_max_score[0..valid], ws.win_energy[0..valid]) |*best, e| {
+                const normalized = best.* / e;
+                best.* = if (e < min_window_energy or !std.math.isFinite(normalized)) 0 else @min(1.0, normalized);
+            }
+        }
+
+        /// A profiler may observe stage boundaries. Passing {} removes all hooks.
+        pub fn searchWithObserver(
+            self: *const Self,
+            samples: []const Complex,
+            ws: *Workspace,
+            out: *[max_candidates]Candidate,
+            observer: anytype,
+        ) SearchResult {
+            const observe = @TypeOf(observer) != void;
+            const windows = windowCount(samples.len);
+            var count: usize = 0;
+            var result: SearchResult = .{ .candidates = &.{}, .max_score = 0 };
+            var offset: usize = 0;
+            while (offset < windows) : (offset += fft_valid_step) {
+                const valid: usize = @min(fft_valid_step, windows - offset);
+                const block = samples[offset..][0 .. valid + size - 1];
+                const block_energy = ws.unpack(block);
+                const finite = std.math.isFinite(block_energy);
+                if (observe) observer.lap(.unpack);
+                if (finite) {
+                    ws.windowEnergies(block);
+                    if (observe) observer.lap(.energy);
+                    Fft.forwardPermuted(&ws.x_block);
+                    if (observe) observer.lap(.forward);
+                    self.scoreBlock(ws, valid);
+                }
+
+                for (0..valid) |i| {
+                    const index = offset + i;
+                    var direct = !finite;
+                    if (finite) {
+                        const e = ws.win_energy[i];
+                        // Different addition orders can straddle the energy gate too.
+                        const near_gate = @abs(e - min_window_energy) <= threshold_guard * min_window_energy;
+                        if (!std.math.isFinite(e) or (e < min_window_energy and !near_gate)) continue;
+                        direct = near_gate or e < dynamic_range_fallback_ratio * block_energy or
+                            @abs(ws.block_max_score[i] - min_score) <= threshold_guard;
+                    }
+
+                    const score = if (direct) blk: {
+                        result.fallback_windows += 1;
+                        const peak = scoreWindow(self.templates, block[i..][0..size], index) orelse continue;
+                        break :blk peak.score;
+                    } else ws.block_max_score[i];
+                    result.max_score = @max(result.max_score, score);
+                    if (score >= min_score) ws.retain(&count, .{ .sample_index = index, .score = score });
+                }
+                if (observe) observer.lap(.correlate);
+            }
+
+            const selected = selectPeaks(PeakEntry, ws.peaks[0..count]);
+            var exact: [max_candidates]Peak = undefined;
+            for (selected, 0..) |entry, i| {
+                const index = entry.sample_index;
+                exact[i] = scoreWindow(self.templates, samples[index..][0..size], index).?;
+            }
+            // Repeated symbols can differ by a few FFT rounding bits across blocks.
+            std.mem.sortUnstable(Peak, exact[0..selected.len], {}, Peak.better);
+            if (observe) observer.lap(.select);
+            result.candidates = buildCandidates(samples, self.templates, exact[0..selected.len], out);
+            return result;
+        }
+    };
+}
+
+fn buildCandidates(samples: []const Complex, templates: *const PssTemplates, selected: []const Peak, out: *[max_candidates]Candidate) []const Candidate {
     for (selected, out[0..selected.len]) |peak, *candidate| {
         candidate.* = Candidate.fromPeak(peak, samples[peak.sample_index..][0..size], templates);
         identify(candidate, samples);
     }
-    return .{ .candidates = out[0..selected.len], .max_score = max_score };
+    return out[0..selected.len];
+}
+
+/// Returns up to eight candidates borrowing out. Workspace contents are overwritten.
+pub fn search(samples: []const Complex, correlator: *const FftCorrelator, workspace: *Workspace, out: *[max_candidates]Candidate) SearchResult {
+    return correlator.searchWithObserver(samples, workspace, out, {});
+}
+
+pub fn detect(samples: []const Complex, correlator: *const FftCorrelator, workspace: *Workspace, out: *[max_candidates]Candidate) []const Candidate {
+    return search(samples, correlator, workspace, out).candidates;
 }
 
 test "global suppression recovers the first peak of a rising chain and resolves ties" {
@@ -313,7 +530,7 @@ test "global suppression recovers the first peak of a rising chain and resolves 
     peaks[3].n_id_2 = 0;
     for (peaks[4..], 2..) |*peak, i| peak.sample_index = i * 512;
 
-    const selected = selectPeaks(&peaks);
+    const selected = selectPeaks(Peak, &peaks);
     try std.testing.expectEqual(8, selected.len);
     try std.testing.expectEqual(512, selected[0].sample_index);
     try std.testing.expectEqual(0, selected[1].sample_index);
@@ -329,7 +546,7 @@ test "equal competing signals are ambiguous and weak or non-finite windows canno
     for (&samples, templates.symbols[1], templates.symbols[2]) |*x, a, b| x.* = a.add(b);
     var out: [max_candidates]Candidate = undefined;
     var scratch: [1]Peak = undefined;
-    const peaks = try detect(&samples, templates, &scratch, &out);
+    const peaks = try detectDirect(&samples, templates, &scratch, &out);
     try std.testing.expectEqual(1, peaks.len);
     try std.testing.expectEqual(.ambiguous_pss, peaks[0].status);
     try std.testing.expectEqual(null, peaks[0].pci);
@@ -338,9 +555,9 @@ test "equal competing signals are ambiguous and weak or non-finite windows canno
     try std.testing.expectApproxEqAbs(peaks[0].score, peaks[0].competing_nid2_score, 1e-12);
 
     for (&samples, templates.symbols[1]) |*x, a| x.* = a.scale(1e-7);
-    try std.testing.expectEqual(0, (try detect(&samples, templates, &scratch, &out)).len);
+    try std.testing.expectEqual(0, (try detectDirect(&samples, templates, &scratch, &out)).len);
     samples[0].re = std.math.nan(f64);
-    try std.testing.expectEqual(0, (try detect(&samples, templates, &scratch, &out)).len);
+    try std.testing.expectEqual(0, (try detectDirect(&samples, templates, &scratch, &out)).len);
 }
 
 const test_burst: nr.generator.Burst = .{
@@ -352,7 +569,7 @@ const test_burst: nr.generator.Burst = .{
 
 fn detectOne(samples: []const Complex, templates: *const PssTemplates, scratch: []Peak) !Candidate {
     var candidates: [max_candidates]Candidate = undefined;
-    const result = try detect(samples, templates, scratch, &candidates);
+    const result = try detectDirect(samples, templates, scratch, &candidates);
     try std.testing.expectEqual(1, result.len);
     return result[0];
 }
@@ -386,17 +603,18 @@ test "PCI 127 survives a relative phase change between PSS and SSS" {
 }
 
 test "all 1008 noiseless PCIs with exactly enough SSS samples" {
-    const templates = try std.testing.allocator.create(PssTemplates);
-    defer std.testing.allocator.destroy(templates);
-    templates.init();
+    const receiver = try TestReceiver.create();
+    defer std.testing.allocator.destroy(receiver);
     var samples: [36 + 1608]Complex = undefined;
-    var scratch: [windowCount(samples.len)]Peak = undefined;
+    var out: [max_candidates]Candidate = undefined;
     for (0..nr.pci_count) |pci| {
         var burst = test_burst;
         burst.n_id_1 = @intCast(pci / 3);
         burst.n_id_2 = @intCast(pci % 3);
         try nr.generator.generate(.{ .pss_sss = burst }, &samples);
-        try expectPci(try detectOne(&samples, templates, &scratch), 36, @intCast(pci));
+        const candidates = detect(&samples, &receiver.correlator, &receiver.ws, &out);
+        try std.testing.expectEqual(1, candidates.len);
+        try expectPci(candidates[0], 36, @intCast(pci));
     }
 }
 
@@ -526,7 +744,7 @@ test "noise alone and dense equal taps at zero dB do not invent a PCI" {
     var scratch: [windowCount(samples.len)]Peak = undefined;
     var out: [max_candidates]Candidate = undefined;
     try nr.generator.generate(.{ .noise = .{ .seed = 70 } }, &samples);
-    try std.testing.expectEqual(0, (try detect(&samples, templates, &scratch, &out)).len);
+    try std.testing.expectEqual(0, (try detectDirect(&samples, templates, &scratch, &out)).len);
 
     var taps: [8]nr.generator.Tap = undefined;
     for (&taps, [_]usize{ 0, 4, 9, 14, 19, 24, 29, 35 }) |*tap, delay|
@@ -537,5 +755,183 @@ test "noise alone and dense equal taps at zero dB do not invent a PCI" {
     try std.testing.expectEqual(127, (try detectOne(&samples, templates, &scratch)).pci.?);
     burst.impairments.taps = &taps;
     try nr.generator.generate(.{ .ssb = burst }, &samples);
-    try std.testing.expectEqual(0, (try detect(&samples, templates, &scratch, &out)).len);
+    try std.testing.expectEqual(0, (try detectDirect(&samples, templates, &scratch, &out)).len);
+}
+
+const TestReceiver = struct {
+    templates: PssTemplates,
+    correlator: FftCorrelator,
+    ws: Workspace,
+
+    fn create() !*TestReceiver {
+        const self = try std.testing.allocator.create(TestReceiver);
+        self.templates.init();
+        self.correlator.init(&self.templates);
+        return self;
+    }
+
+    fn expectParity(self: *TestReceiver, samples: []const Complex) !usize {
+        const scratch = try std.testing.allocator.alloc(Peak, windowCount(samples.len));
+        defer std.testing.allocator.free(scratch);
+        var expected: [max_candidates]Candidate = undefined;
+        var actual: [max_candidates]Candidate = undefined;
+        const oracle = try searchDirect(samples, &self.templates, scratch, &expected);
+        const result = search(samples, &self.correlator, &self.ws, &actual);
+        try std.testing.expectApproxEqAbs(oracle.max_score, result.max_score, 1e-12);
+        try std.testing.expectEqualDeep(oracle.candidates, result.candidates);
+        return result.fallback_windows;
+    }
+};
+
+test "every valid overlap-save lag, CFO and identity matches direct complex correlation and score" {
+    const receiver = try TestReceiver.create();
+    defer std.testing.allocator.destroy(receiver);
+    const ws = &receiver.ws;
+    const templates = &receiver.templates;
+    const Fft = nr.fft.CorrelationPlan(fft_block_size, nr.fft.default_simd_lanes);
+    var samples: [5000]Complex = undefined;
+    try nr.generator.generate(.{ .noise = .{ .seed = 873 } }, &samples);
+    for ([_]usize{ 512, 1000, 2048, 5000 }) |length| {
+        var offset: usize = 0;
+        while (offset < windowCount(length)) : (offset += fft_valid_step) {
+            const block = samples[offset..@min(length, offset + fft_block_size)];
+            const valid = windowCount(block.len);
+            _ = ws.unpack(block);
+            ws.windowEnergies(block);
+            Fft.forwardPermuted(&ws.x_block);
+            var expected_energy: [fft_valid_step]f64 = undefined;
+            for (0..valid) |i| {
+                var energy: f64 = 0;
+                for (block[i..][0..size]) |x| energy += x.magSq();
+                expected_energy[i] = energy;
+                try std.testing.expectApproxEqRel(energy, ws.win_energy[i], 1e-13);
+            }
+            for (&receiver.correlator.spectra, 0..) |*bank, f| {
+                for (bank, templates.energies, 0..) |*spectrum, ref_energy, id| {
+                    Fft.correlate(&ws.x_block, spectrum, &ws.y_block);
+                    for (0..valid) |i| {
+                        const expected = directCorrelation(block[i..][0..size], &templates.rotated_conjugates[f][id]);
+                        const got: Complex = .{ .re = ws.y_block.re[i], .im = ws.y_block.im[i] };
+                        try std.testing.expect(got.sub(expected).mag() <= 1e-12);
+                        try std.testing.expectApproxEqAbs(expected.magSq() / (expected_energy[i] * ref_energy), got.magSq() / (ws.win_energy[i] * ref_energy), 1e-12);
+                    }
+                }
+            }
+        }
+        try std.testing.expectEqual(0, try receiver.expectParity(samples[0..length]));
+    }
+}
+
+test "FFT agrees with direct detection at both block edges, across CFOs, SNRs and negatives" {
+    const receiver = try TestReceiver.create();
+    defer std.testing.allocator.destroy(receiver);
+    var samples: [6500]Complex = undefined;
+    var burst = test_burst;
+    burst.pss_useful_start = 4096;
+    try nr.generator.generate(.{ .ssb = burst }, &samples);
+    _ = try receiver.expectParity(&samples);
+    for ([_]f64{ -6, 10 }, 0..) |snr, i| {
+        burst.pss_useful_start = fft_valid_step - 1 + i;
+        burst.impairments = .{ .snr_db = snr, .cfo_hz = -3750, .seed = 118 };
+        try nr.generator.generate(.{ .ssb = burst }, samples[0..3800]);
+        try std.testing.expectEqual(0, try receiver.expectParity(samples[0..3800]));
+    }
+
+    burst = test_burst;
+    for (0..nr.n_id_2_count) |id| {
+        burst.n_id_2 = @intCast(id);
+        for (coarse_cfo_grid) |hz| {
+            burst.impairments.cfo_hz = hz;
+            try nr.generator.generate(.{ .pss = burst }, samples[0..548]);
+            _ = try receiver.expectParity(samples[0..548]);
+        }
+    }
+    for ([_]nr.generator.Waveform{ .silence, .{ .impulse = 512 }, .{ .tone = -64 } }) |waveform| {
+        try nr.generator.generate(waveform, samples[0..1000]);
+        _ = try receiver.expectParity(samples[0..1000]);
+    }
+    _ = try receiver.expectParity(samples[0..511]);
+}
+
+test "window sums isolate exceptional samples and direct fallback preserves weak PSS peaks" {
+    const receiver = try TestReceiver.create();
+    defer std.testing.allocator.destroy(receiver);
+    var samples: [fft_block_size]Complex = undefined;
+    for ([_]f64{ 1e6, 1e30, std.math.nan(f64), std.math.inf(f64) }) |impulse| {
+        var burst = test_burst;
+        burst.pss_useful_start = 1024;
+        burst.gain = .{ .re = if (impulse == 1e6) 1e-3 else 1e-4 };
+        try nr.generator.generate(.{ .pss = burst }, &samples);
+        samples[600].im = impulse;
+
+        receiver.ws.windowEnergies(&samples);
+        for (receiver.ws.win_energy, 0..) |energy, i| {
+            var expected: f64 = 0;
+            for (samples[i..][0..size]) |x| expected += x.magSq();
+            if (std.math.isNan(expected)) {
+                try std.testing.expect(std.math.isNan(energy));
+            } else if (expected == 0 or std.math.isInf(expected)) {
+                try std.testing.expectEqual(expected, energy);
+            } else try std.testing.expectApproxEqRel(expected, energy, 1e-13);
+        }
+        const fallbacks = try receiver.expectParity(&samples);
+        if (std.math.isFinite(impulse)) {
+            try std.testing.expect(fallbacks > 0 and fallbacks < fft_valid_step);
+        } else try std.testing.expectEqual(fft_valid_step, fallbacks);
+    }
+}
+
+test "bounded selection preserves the eighth peak after seven full suppression neighborhoods" {
+    const ws = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(ws);
+    const full = try std.testing.allocator.alloc(Peak, 13_000);
+    defer std.testing.allocator.free(full);
+    var count: usize = 0;
+    const width = 2 * suppression_radius - 1;
+    for (full, 0..) |*peak, i| {
+        // Seven rising chains with tied centers outrank every offset outside them.
+        const position = i % width;
+        const score = if (i < 7 * width)
+            0.9 - @as(f64, @floatFromInt(@max(position, 511) - @min(position, 511))) * 0.001
+        else
+            0.2;
+        peak.* = .{ .sample_index = i, .score = score, .cfo_idx = 0, .n_id_2 = 0, .competing_nid2 = 1, .competing_nid2_score = 0 };
+        ws.retain(&count, .{ .score = score, .sample_index = i });
+    }
+    const expected = selectPeaks(Peak, full);
+    const actual = selectPeaks(PeakEntry, ws.peaks[0..count]);
+    try std.testing.expectEqual(max_candidates, actual.len);
+    for (expected, actual) |a, b| {
+        try std.testing.expectEqual(a.sample_index, b.sample_index);
+        try std.testing.expectEqual(a.score, b.score);
+    }
+}
+
+test "repeated PSS symbols keep direct score order across blocks" {
+    const receiver = try TestReceiver.create();
+    defer std.testing.allocator.destroy(receiver);
+    var samples: [5000]Complex = @splat(.{});
+    for ([_]usize{ 36, 770, 1600, 2488, 3200, 4488 }) |start| {
+        for (samples[start..][0..size], receiver.templates.symbols[1], 0..) |*x, r, k|
+            x.* = r.mul(nr.nr_sync.correction(-1250, k));
+    }
+    _ = try receiver.expectParity(&samples);
+}
+
+test "direct fallback resolves both sides of the energy and score gates" {
+    const receiver = try TestReceiver.create();
+    defer std.testing.allocator.destroy(receiver);
+    const templates = &receiver.templates;
+    var window: Symbol = undefined;
+    for ([_]f64{ -1e-11, 1e-11 }) |delta| {
+        const gain = @sqrt(min_window_energy * (1 + delta) / templates.energies[1]);
+        for (&window, templates.symbols[1]) |*x, r| x.* = r.scale(gain);
+        try std.testing.expectEqual(1, try receiver.expectParity(&window));
+
+        // A tone in an unused bin adds energy orthogonal to the zero-CFO PSS.
+        const amplitude = @sqrt(templates.energies[1] * (1 / (min_score + delta) - 1) / size);
+        try nr.generator.generate(.{ .tone = 200 }, &window);
+        for (&window, templates.symbols[1]) |*x, r| x.* = r.add(x.scale(amplitude));
+        try std.testing.expectEqual(1, try receiver.expectParity(&window));
+    }
 }

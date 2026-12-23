@@ -4,6 +4,21 @@ const Complex = nr.Complex;
 
 pub const pair_bytes = 8;
 pub const max_samples = nr.max_iq_bytes / pair_bytes;
+pub const chunk_samples = 64 * 1024 / pair_bytes;
+
+/// Read a range of complex samples from a file whose size the caller validated.
+pub fn readSamples(file: std.Io.File, io: std.Io, start: usize, samples: []Complex) !void {
+    var buffer: [chunk_samples * pair_bytes]u8 = undefined;
+    var offset: usize = 0;
+    while (offset < samples.len) {
+        const pairs: usize = @min(chunk_samples, samples.len - offset);
+        const bytes = buffer[0 .. pairs * pair_bytes];
+        if (try file.readPositionalAll(io, bytes, (start + offset) * pair_bytes) != bytes.len)
+            return error.TruncatedSamplePair;
+        try decode(bytes, samples[offset..][0..pairs]);
+        offset += pairs;
+    }
+}
 
 pub fn sampleCount(byte_count: u64) !usize {
     if (byte_count > nr.max_iq_bytes) return error.CaptureTooLarge;

@@ -189,7 +189,9 @@ fn readJson(comptime T: type, arena: Allocator, io: Io, path: []const u8) !T {
     return std.json.parseFromSliceLeaky(T, arena, bytes, .{ .ignore_unknown_fields = false });
 }
 
-fn loadSamples(arena: Allocator, io: Io, path: []const u8) ![]const truffe.Complex {
+const CaptureFile = struct { file: Io.File, count: usize };
+
+fn openCapture(arena: Allocator, io: Io, path: []const u8) !CaptureFile {
     const capture = try readJson(manifest.CaptureManifest, arena, io, path);
     try capture.validate();
     const dir = try Io.Dir.cwd().openDir(io, Io.Dir.path.dirname(path) orelse ".", .{});
@@ -200,16 +202,33 @@ fn loadSamples(arena: Allocator, io: Io, path: []const u8) ![]const truffe.Compl
     if (stat.kind != .file) return error.NotRegularFile;
 
     const file = try dir.openFile(io, capture.iq_file, .{ .follow_symlinks = false });
-    defer file.close(io);
+    errdefer file.close(io);
     if ((try file.stat(io)).kind != .file) return error.NotRegularFile;
 
     const count = try truffe.iq.sampleCount(try file.length(io));
     if (count != capture.sample_count) return error.SampleCountMismatch;
-    const bytes = try arena.alloc(u8, count * truffe.iq.pair_bytes);
-    if (try file.readPositionalAll(io, bytes, 0) != bytes.len) return error.TruncatedSamplePair;
-    const samples = try arena.alloc(truffe.Complex, count);
-    try truffe.iq.decode(bytes, samples);
+    return .{ .file = file, .count = count };
+}
+
+fn loadSamples(arena: Allocator, io: Io, path: []const u8) ![]const truffe.Complex {
+    const capture = try openCapture(arena, io, path);
+    defer capture.file.close(io);
+    const samples = try arena.alloc(truffe.Complex, capture.count);
+    try truffe.iq.readSamples(capture.file, io, 0, samples);
     return samples;
+}
+
+fn inspect(arena: Allocator, io: Io, path: []const u8) !manifest.Inspection {
+    const capture = try openCapture(arena, io, path);
+    defer capture.file.close(io);
+    var buffer: [truffe.iq.chunk_samples]truffe.Complex = undefined;
+    var accumulator: manifest.Inspection.Accumulator = .{};
+    while (accumulator.count < capture.count) {
+        const chunk = buffer[0..@min(buffer.len, capture.count - accumulator.count)];
+        try truffe.iq.readSamples(capture.file, io, accumulator.count, chunk);
+        accumulator.add(chunk);
+    }
+    return accumulator.finish();
 }
 
 fn generate(arena: Allocator, io: Io, path: []const u8, options: Options) !manifest.CaptureManifest {
@@ -253,20 +272,19 @@ fn generate(arena: Allocator, io: Io, path: []const u8, options: Options) !manif
 fn run(arena: Allocator, io: Io, stdout: *Io.Writer, command: Command, paths: []const []const u8, options: Options) !void {
     switch (command) {
         .generate => try manifest.writeReport(stdout, options.format, try generate(arena, io, paths[0], options)),
-        .inspect => {
-            const samples = try loadSamples(arena, io, paths[0]);
-            try manifest.writeReport(stdout, options.format, manifest.Inspection.inspect(samples));
-        },
+        .inspect => try manifest.writeReport(stdout, options.format, try inspect(arena, io, paths[0])),
         .detect => {
             const samples = try loadSamples(arena, io, paths[0]);
             const templates = try arena.create(truffe.nr_sync.PssTemplates);
             templates.init();
-            const scratch = try arena.alloc(detector.Peak, detector.windowCount(samples.len));
+            const correlator = try arena.create(detector.FftCorrelator);
+            correlator.init(templates);
+            const workspace = try arena.create(detector.Workspace);
             var out: [detector.max_candidates]detector.Candidate = undefined;
             const report: manifest.DetectionReport = .{
                 .schema_version = manifest.schema_version,
                 .sample_count = samples.len,
-                .candidates = try detector.detect(samples, templates, scratch, &out),
+                .candidates = detector.detect(samples, correlator, workspace, &out),
             };
             try manifest.writeReport(stdout, options.format, report);
         },

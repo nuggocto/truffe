@@ -58,7 +58,24 @@ pub fn build(b: *std.Build) void {
     });
     check_step.dependOn(&study.step);
     const eval = b.addRunArtifact(study);
+    eval.addPassthruArgs();
     b.step("eval", "Measure blind detection on seeded 5 ms captures").dependOn(&eval.step);
+    const eval_long = b.addRunArtifact(study);
+    eval_long.addArgs(&.{ "--profile", "20ms" });
+    b.step("eval:20ms", "Measure blind detection on seeded 20 ms captures").dependOn(&eval_long.step);
+
+    const bench = b.addExecutable(.{
+        .name = "bench",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/bench.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "truffe", .module = truffe_mod }},
+        }),
+    });
+    check_step.dependOn(&bench.step);
+    const run_bench = b.addRunArtifact(bench);
+    b.step("bench", "Profile direct and FFT detection on 20 ms captures").dependOn(&run_bench.step);
 
     const run_mod_tests = b.addRunArtifact(mod_tests);
     const run_exe_tests = b.addRunArtifact(exe_tests);

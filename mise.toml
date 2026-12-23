@@ -47,3 +47,15 @@ run = "zig build fixtures:check"
 [tasks.eval]
 description = "Measure blind detection on seeded 5 ms captures"
 run = "zig build eval -Doptimize=safe"
+
+[tasks."eval:20ms"]
+description = "Measure blind detection on seeded 20 ms captures"
+run = "zig build eval:20ms -Doptimize=safe"
+
+[tasks.bench]
+description = "Profile the detector in fast mode"
+run = "zig build bench -Doptimize=fast"
+
+[tasks."bench:safe"]
+description = "Profile the detector with safety checks"
+run = "zig build bench -Doptimize=safe"
