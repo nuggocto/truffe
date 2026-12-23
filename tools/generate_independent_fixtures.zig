@@ -249,6 +249,12 @@ const Output = struct {
             if (!std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), expected)) return error.FixtureDigestMismatch;
             self.verified += 1;
         } else {
+            if (cwd.statFile(self.io, path, .{ .follow_symlinks = false })) |stat| {
+                if (stat.kind != .file) return error.UnexpectedFixtureKind;
+            } else |err| switch (err) {
+                error.FileNotFound => {},
+                else => return err,
+            }
             try cwd.createDirPath(self.io, std.Io.Dir.path.dirname(path).?);
             try cwd.writeFile(self.io, .{ .sub_path = path, .data = data });
         }

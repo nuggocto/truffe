@@ -333,6 +333,18 @@ fn benchmark(s: Svg) !void {
 
 const Plot = enum { correlation, quality, multipath, benchmark };
 
+fn rejectNonRegularPlot(cwd: std.Io.Dir, io: std.Io, path: []const u8) !void {
+    if (cwd.statFile(io, path, .{ .follow_symlinks = false })) |stat| {
+        if (stat.kind != .file) {
+            std.debug.print("Non-regular plot {s}\n", .{path});
+            return error.NonRegularPlot;
+        }
+    } else |err| switch (err) {
+        error.FileNotFound => {},
+        else => return err,
+    }
+}
+
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const arena = init.arena.allocator();
@@ -340,6 +352,10 @@ pub fn main(init: std.process.Init) !void {
     if (args.len > 2 or (args.len == 2 and !std.mem.eql(u8, args[1], "--check"))) return error.InvalidArgument;
     const check = args.len == 2;
     const cwd = std.Io.Dir.cwd();
+    for (std.enums.values(Plot)) |plot| {
+        const path = try std.fmt.allocPrint(arena, "docs/plots/{t}.svg", .{plot});
+        try rejectNonRegularPlot(cwd, io, path);
+    }
     var short = try study.Study.init(arena, .@"5ms");
     var long = try study.Study.init(arena, .@"20ms");
     var stale = false;
@@ -359,6 +375,7 @@ pub fn main(init: std.process.Init) !void {
         try s.w.writeAll("</svg>\n");
         const path = try std.fmt.allocPrint(arena, "docs/plots/{t}.svg", .{plot});
         const data = buffer.written();
+        try rejectNonRegularPlot(cwd, io, path);
         if (!check) {
             try cwd.writeFile(io, .{ .sub_path = path, .data = data });
             continue;
