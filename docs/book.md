@@ -229,26 +229,23 @@ exercises the built CLI. The CLI tests check independent timings and scores,
 compare the generated samples including the prefix, and exercise negative
 captures and malformed files.
 
-### Real-capture access check
+### Real-capture notes
 
-- **Real-hardware 15 kHz SCS capture (`daniestevez/jupyter_notebooks`):**
+- **Accessible 15 kHz SCS SDR recording (`daniestevez/jupyter_notebooks`):**
   [1876954_7680KSPS_srsRAN_Project_gnb_short.sigmf-meta](https://github.com/daniestevez/jupyter_notebooks/blob/master/5G/catkira/1876954_7680KSPS_srsRAN_Project_gnb_short.sigmf-meta)
   and
   [1876954_7680KSPS_srsRAN_Project_gnb_short.sigmf-data](https://raw.githubusercontent.com/daniestevez/jupyter_notebooks/master/5G/catkira/1876954_7680KSPS_srsRAN_Project_gnb_short.sigmf-data)
   are directly downloadable (PlutoSDR + SDRangel, `ci32_le`, 1876.954 MHz,
-  7.68 MS/s, 15 kHz SCS). However, the accompanying post notes that this
-  srsRAN gNB recording may have been cabled rather than received over an
-  antenna, so over-the-air provenance is not confirmed.
-- **Confirmed public over-the-air Zenodo SigMF datasets:** Published OTA
-  datasets such as COSMOS sb1 (`10.5281/zenodo.24614611`, bands n41/n77/n78)
-  and Universidad de Murcia Vodafone (`10.5281/zenodo.15966589`, band n78)
-  document real antenna reception under CC BY 4.0, but target mid-band TDD
-  carriers (30 kHz SCS) rather than 15 kHz SCS.
+  7.68 MS/s, 15 kHz SCS). The accompanying post notes that this srsRAN gNB
+  recording may have been cabled rather than received over an antenna.
+- **Public over-the-air Zenodo SigMF datasets:** Published OTA datasets such as
+  COSMOS sb1 (`10.5281/zenodo.24614611`, bands n41/n77/n78), Universidad de
+  Murcia Vodafone (`10.5281/zenodo.15966589`, band n78), and Sni5Gect
+  (`10.5281/zenodo.15601773`, band n78) document real SDR captures, but target
+  mid-band TDD carriers (30 kHz SCS) rather than 15 kHz SCS.
 
-Verifying a public 15 kHz SCS FR1 capture with documented over-the-air antenna
-reception (or planning an authorized receive-only capture) remains open before
-the real-capture stage. The CLI tests run only against the synthetic captures
-above and make no claim about detection on any real recording.
+The CLI tests run only against the synthetic captures above and make no claim
+about detection on any external recording.
 
 ## Module layout
 

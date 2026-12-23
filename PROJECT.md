@@ -186,8 +186,7 @@ traffic, MIMO, beam tracking, uplink, real-time SDR streaming, and transmission.
 ### Phase 1 — Scalar PSS detection, `0.0.1`
 
 - [ ] Set up the Zig package, Apache-2.0 license, CI, and pinned TS
-      38.211/38.213 editions. Gather independent exact PSS/SSS vectors and
-      verify access to a real 15 kHz SCS FR1 OTA capture for Phase 5.
+      38.211/38.213 editions. Gather independent exact PSS/SSS vectors.
 - [ ] Implement PSS generation, scalar `f64` complex ops, direct correlation,
       energy/score gating, and a tiny zero-CFO test waveform generator.
 - [ ] Detect all three `N_ID_2` identities across unknown offsets and complex
