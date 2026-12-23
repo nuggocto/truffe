@@ -258,11 +258,11 @@ corroborating evidence, or clearly explains and reproduces why it failed.
 
 ### Phase 6 — Portfolio release, `0.1.0`
 
-- [ ] Freeze the profile, schemas, fixtures, thresholds, and `0.1.0` binary.
-- [ ] Document the architecture, annotated correlation plots, held-out quality
+- [x] Freeze the profile, schemas, fixtures, thresholds, and `0.1.0` binary.
+- [x] Document the architecture, annotated correlation plots, held-out quality
       curves, direct vs. FFT CPU benchmarks (noting that faster-than-realtime
       offline is not a real-time SDR claim), and bugs caught along the way.
-- [ ] Verify a clean Linux build and README reproduction steps from scratch.
+- [x] Verify a clean Linux build and README reproduction steps from scratch.
 
 **Done when:** another Linux user can reproduce the sequence checks, blind
 fixtures, quality curves, real-capture result, and benchmarks without hardware
