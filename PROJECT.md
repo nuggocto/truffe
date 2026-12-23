@@ -230,12 +230,12 @@ held-out data.
 
 ### Phase 4 — Fast FFT correlation and 20 ms profile, `0.0.4`
 
-- [ ] Implement zero-padded linear FFT correlation and verify candidates and
+- [x] Implement zero-padded linear FFT correlation and verify candidates and
       scores match direct correlation within a declared tolerance.
-- [ ] Calibrate and evaluate the 20 ms search profile on held-out captures.
-- [ ] Profile an optimized release build, separating correlation time from I/O,
+- [x] Calibrate and evaluate the 20 ms search profile on held-out captures.
+- [x] Profile an optimized release build, separating correlation time from I/O,
       CFO mixing, and SSS search.
-- [ ] Add `f32`/SIMD or an external FFT backend only if profiling justifies it,
+- [x] Add `f32`/SIMD or an external FFT backend only if profiling justifies it,
       verifying tolerances and detection quality stay intact.
 
 **Done when:** FFT correlation matches the direct reference and runs the 20 ms
