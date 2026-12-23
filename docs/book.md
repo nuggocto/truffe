@@ -346,11 +346,12 @@ CFO across all 7 CFOs):
 On calibration data, PSS noise peaked at 0.030272 while −6 dB SSBs dipped to
 0.1554, and SSS noise peaked at 0.0670 (max margin 1.69) while −6 dB SSBs
 stayed above 0.4159 (min margin 6.89). Freezing both score gates at 0.15 and
-both margins at 2.0 leaves more than 2× headroom above both noise maxima
-(and above the 0.0692 clean pre-CP sidelobe) while recovering 21/21 −6 dB
-calibration captures with zero invented PCIs. Thirty held-out noise captures
-give limited evidence about rare false alarms; these frozen gates apply to
-the 5 ms search length.
+both margins at 2.0 leaves more than 2× headroom above both calibration noise
+maxima (and 1.93× headroom above the worst-case clean pre-CP sidelobe of
+0.07782 on `N_ID_2 = 2`, vs. 0.06123 on `0` and 0.06919 on `1`) while
+recovering 21/21 −6 dB calibration captures with zero invented PCIs. Thirty
+held-out noise captures give limited evidence about rare false alarms; these
+frozen gates apply to the 5 ms search length.
 
 ### Held-out complete SSBs
 

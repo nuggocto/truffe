@@ -214,15 +214,15 @@ inventing a PCI when SSS is missing or ambiguous.
 
 ### Phase 3 — Impairments and calibrated detection, `0.0.3`
 
-- [ ] Add AWGN, arbitrary gain/phase, timing offsets, and CFO to the synthetic
+- [x] Add AWGN, arbitrary gain/phase, timing offsets, and CFO to the synthetic
       generator with an explicit SNR definition.
-- [ ] Implement the 7-point coarse CFO grid and split-half PSS fine-CFO
+- [x] Implement the 7-point coarse CFO grid and split-half PSS fine-CFO
       estimator (test both signs, on-grid, between-grid, and edge offsets).
-- [ ] Calibrate thresholds on 5 ms captures, freeze them, and evaluate on a
+- [x] Calibrate thresholds on 5 ms captures, freeze them, and evaluate on a
       separate held-out set across SNR/CFO sweeps and noise-only captures.
-- [ ] Report detection, miss, wrong-PCI, false-alarm, timing-error, and
+- [x] Report detection, miss, wrong-PCI, false-alarm, timing-error, and
       CFO-error numbers.
-- [ ] Run a short multipath study (declared tap delays/gains) documenting where
+- [x] Run a short multipath study (declared tap delays/gains) documenting where
       an unequalized SSS detector starts to break down.
 
 **Done when:** detection quality and false-alarm rates are measured honestly on

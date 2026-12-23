@@ -38,10 +38,11 @@ Calibration uses disjoint 5 ms sets before held-out evaluation:
   minimum SSS margin 6.89, 42/42 PCI hits with zero wrong PCIs.
 
 Freezing both score gates at 0.15 and margins at 2.0 keeps more than 2×
-headroom above both calibration noise maxima (and the 0.0692 pre-CP sidelobe)
-while capturing the −6 dB operating point. Held-out noise (2000–2029),
-held-out SSB sweeps (2100–2288) and multipath trials (3000–3006) stay
-strictly disjoint and run with the frozen gates unchanged. A longer search
-needs its own calibration because it tests more offsets.
+headroom above both calibration noise maxima (and 1.93× above the worst-case
+clean pre-CP sidelobe of 0.07782 on `N_ID_2 = 2`, vs. 0.06123 on `0` and
+0.06919 on `1`) while capturing the −6 dB operating point. Held-out noise
+(2000–2029), held-out SSB sweeps (2100–2288) and multipath trials
+(3000–3006) stay strictly disjoint and run with the frozen gates unchanged.
+A longer search needs its own calibration because it tests more offsets.
 
 See the [measured results and seed ranges](../book.md#seeded-5-ms-study).
