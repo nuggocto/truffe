@@ -243,14 +243,14 @@ profile cleanly with measured CPU numbers.
 
 ### Phase 5 — One real recorded capture, `0.0.5`
 
-- [ ] Obtain one over-the-air recording of a 15 kHz SCS FR1 cell (published or
+- [x] Obtain one over-the-air recording of a 15 kHz SCS FR1 cell (published or
       authorized receive-only capture) and record its source, center frequency,
       sample rate, and format.
-- [ ] Convert/resample to the supported 7.68 MS/s profile outside the detector
+- [x] Convert/resample to the supported 7.68 MS/s profile outside the detector
       (e.g., via SigMF or raw conversion) and record the exact settings.
-- [ ] Run the frozen detector unchanged. Note corroborating evidence such as the
+- [x] Run the frozen detector unchanged. Note corroborating evidence such as the
       same PCI repeating at the SSB period.
-- [ ] List real-world effects missing from synthetic tests (neighboring cells,
+- [x] List real-world effects missing from synthetic tests (neighboring cells,
       DC offset, sample-rate drift) and turn each into a synthetic test case.
 
 **Done when:** the unchanged receiver identifies a cell in a real capture with
