@@ -83,9 +83,14 @@ pub fn build(b: *std.Build) void {
     // The CLI test options already depend on the emitted executable.
     check_step.dependOn(&cli_tests.step);
 
+    const run_cli_tests = b.addRunArtifact(cli_tests);
+    // CLI tests read nested files under fixtures/ at runtime, so avoid stale cache hits.
+    run_cli_tests.has_side_effects = true;
+    run_cli_tests.step.dependOn(&verify.step);
+
     const test_step = b.step("test", "Run unit and CLI tests and verify independent fixtures");
     test_step.dependOn(&verify.step);
-    test_step.dependOn(&b.addRunArtifact(cli_tests).step);
+    test_step.dependOn(&run_cli_tests.step);
     test_step.dependOn(&run_mod_tests.step);
     test_step.dependOn(&run_exe_tests.step);
 }

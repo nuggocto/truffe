@@ -20,6 +20,13 @@ const SSS_SIGNS = [_]struct { pci: u16, bits: u127 }{
     .{ .pci = 127, .bits = 0x7814E03B1DBC5142785334C8030CFD49 },
     .{ .pci = 1007, .bits = 0x5E4B7E2B51F2DD5A45AB41B7912F4420 },
 };
+// SHA-256 of the 4x240 SSB resource-element sign grid from OCUDU 4baf4260014636f2b4adcca7eb0657cd890c0bd6.
+const SSB_GRID_SHA256 = [_]struct { pci: u16, hex: *const [64]u8 }{
+    .{ .pci = 0, .hex = "c1c035e50af78e972dc4d8e5d549c13f4a196cbfdb3c8d4f625dad8d81547645" },
+    .{ .pci = 127, .hex = "1920b4e5fab58bd6f5c0fbefb78e3f72f2087a868934d48fab875c85b4e2e63e" },
+    .{ .pci = 502, .hex = "18c5804078f27dd7a15009cf3137df2c81997954cdb14f9ec1531adc9a1d0efa" },
+    .{ .pci = 1007, .hex = "5317d819f4bf4de53e80580c1e3169f2e4de53f55544235aeddd8d9da8092e5f" },
+};
 
 fn sequence(seed: u7, tap: u3, shift: usize) Signs {
     var register = seed;
@@ -111,6 +118,29 @@ const captures = [_]Capture{
     .{ .name = "pci1007_ssb_idx1132", .start = 1132, .count = 4096, .gain = .init(-0.375, 0.625), .nid2 = 2, .pci = 1007, .full = true },
 };
 
+fn checkSsbGrid(grid: *const Grid, pci: u16) !void {
+    const expected_hex = for (SSB_GRID_SHA256) |ref| {
+        if (ref.pci == pci) break ref.hex;
+    } else return error.MissingSsbReference;
+
+    var hasher = std.crypto.hash.sha2.Sha256.init(.{});
+    for (grid) |row| {
+        for (row) |x| {
+            const tag: u8 = if (x.re == 0 and x.im == 0)
+                0
+            else if (x.im == 0)
+                if (x.re > 0) 1 else 2
+            else
+                3 + (@as(u8, @intFromBool(x.re < 0)) | (@as(u8, @intFromBool(x.im < 0)) << 1));
+            hasher.update(&.{tag});
+        }
+    }
+    var digest: [32]u8 = undefined;
+    hasher.final(&digest);
+    const actual_hex = std.fmt.bytesToHex(digest, .lower);
+    if (!std.mem.eql(u8, &actual_hex, expected_hex)) return error.ReferenceMismatch;
+}
+
 fn waveform(c: Capture, primary: Signs, bytes: []u8) !void {
     var grid: Grid = @splat(@splat(.init(0, 0)));
     const beta: f64 = if (c.boost) @sqrt(2.0) else 1;
@@ -119,7 +149,10 @@ fn waveform(c: Capture, primary: Signs, bytes: []u8) !void {
     if (c.pci) |pci| {
         if (pci % 3 != c.nid2) return error.InvalidPci;
         for (secondary(pci), 56..) |sign, k| grid[2][k].re = @floatFromInt(sign);
-        if (c.full) try mapPbch(&grid, pci);
+        if (c.full) {
+            try mapPbch(&grid, pci);
+            try checkSsbGrid(&grid, pci);
+        }
     }
 
     var roots: [512]Complex = undefined;

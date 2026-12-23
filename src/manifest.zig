@@ -100,11 +100,26 @@ pub const DetectionReport = struct {
     pub fn validate(self: DetectionReport) !void {
         try validateHeader(self.schema_version, self.sample_count);
         if (self.candidates.len > detector.max_candidates) return error.InvalidCandidate;
-        for (self.candidates) |c| {
+        for (self.candidates, 0..) |c, i| {
             if (c.sample_index >= detector.windowCount(self.sample_count) or
                 c.n_id_2 >= nr.n_id_2_count or c.competing_nid2 >= nr.n_id_2_count or c.n_id_2 == c.competing_nid2 or
-                !validScores(c.score, c.competing_nid2_score))
+                !validScores(c.score, c.competing_nid2_score) or c.score < detector.min_score)
                 return error.InvalidCandidate;
+
+            for (self.candidates[i + 1 ..]) |other| {
+                const distance = @max(c.sample_index, other.sample_index) - @min(c.sample_index, other.sample_index);
+                if (distance < detector.suppression_radius) return error.InvalidCandidate;
+            }
+
+            const pss_passes_margin = c.score >= detector.min_nid2_margin * c.competing_nid2_score;
+            const has_sss_window = self.sample_count - c.sample_index >= profile.sssLookaheadSamples();
+            if (c.status == .ambiguous_pss) {
+                if (pss_passes_margin) return error.InvalidCandidate;
+            } else if (!pss_passes_margin) return error.InvalidCandidate;
+
+            if (c.status == .incomplete_window) {
+                if (has_sss_window) return error.InvalidCandidate;
+            } else if (c.status != .ambiguous_pss and !has_sss_window) return error.InvalidCandidate;
 
             if (c.status == .candidate_pci) {
                 const id = c.n_id_1 orelse return error.InvalidCandidate;
@@ -117,7 +132,10 @@ pub const DetectionReport = struct {
                     const second = c.competing_nid1 orelse return error.InvalidCandidate;
                     const score = c.sss_score orelse return error.InvalidCandidate;
                     const runner_up = c.competing_nid1_score orelse return error.InvalidCandidate;
-                    if (second >= nr.n_id_1_count or !validScores(score, runner_up)) return error.InvalidCandidate;
+                    if (second >= nr.n_id_1_count or !validScores(score, runner_up) or score < detector.min_sss_score)
+                        return error.InvalidCandidate;
+                    const sss_passes_margin = score >= detector.min_sss_margin * runner_up;
+                    if ((c.status == .candidate_pci) != sss_passes_margin) return error.InvalidCandidate;
                 },
                 .pss_only, .incomplete_window, .ambiguous_pss => {
                     if (c.sss_score != null or c.competing_nid1 != null or c.competing_nid1_score != null)

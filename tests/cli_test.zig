@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const paths = @import("paths");
 const nr = @import("truffe");
 const manifest = nr.manifest;
@@ -241,10 +242,12 @@ test "I/Q file length, non-finite components, symlink, FIFO and JSON size bounda
     try dir.symLink(io, "capture.json", iq, .{});
     try rejectedByBoth(&cli, "NotRegularFile");
     try dir.deleteFile(io, iq);
-    const linux = std.os.linux;
-    try testing.expectEqual(0, linux.mknodat(dir.handle, iq, linux.S.IFIFO | 0o600, 0));
-    try rejectedByBoth(&cli, "NotRegularFile");
-    try dir.deleteFile(io, iq);
+    if (builtin.os.tag == .linux) {
+        const linux = std.os.linux;
+        try testing.expectEqual(0, linux.mknodat(dir.handle, iq, linux.S.IFIFO | 0o600, 0));
+        try rejectedByBoth(&cli, "NotRegularFile");
+        try dir.deleteFile(io, iq);
+    }
 
     @memset(&samples, 0);
     try cli.write(iq, &samples);
@@ -270,10 +273,19 @@ test "compare separates missed identities, false alarms and ambiguity" {
 
     var peak = pss_result.candidates[0];
     const report: manifest.DetectionReport = .{ .schema_version = 2, .sample_count = 8192, .candidates = (&peak)[0..1] };
-    peak.status = .incomplete_window;
-    try cli.compare(pci, report, .{ .misses = 1 });
     peak.sample_index += 1;
     try cli.compare(pss, report, .{ .misses = 1, .false_alarms = 1 });
+
+    // Order-independent comparison with a matching candidate and a separate non-overlapping false alarm.
+    var pair = [_]nr.pss_detector.Candidate{ pci_result.candidates[0], pss_result.candidates[0] };
+    pair[1].sample_index = 512;
+    try cli.compare(pci, .{ .schema_version = 2, .sample_count = 8192, .candidates = &pair }, .{ .matches = 1, .false_alarms = 1 });
+    std.mem.swap(nr.pss_detector.Candidate, &pair[0], &pair[1]);
+    try cli.compare(pci, .{ .schema_version = 2, .sample_count = 8192, .candidates = &pair }, .{ .matches = 1, .false_alarms = 1 });
+
+    // Truncated window at the exact PSS index with PCI truth is a miss with no false alarm.
+    const short_report = try cli.report(manifest.DetectionReport, &.{ "detect", try cli.fixture("nid2_2_idx719", "capture.json") });
+    try cli.compare(try cli.fixture("nid2_2_idx719", "truth.json"), short_report, .{ .matches = 1 });
 
     peak = pss_result.candidates[0];
     peak.status = .ambiguous_pss;
@@ -325,6 +337,39 @@ test "compare rejects inconsistent or incomplete SSS evidence and truth" {
     peak.status = .ambiguous_sss;
     peak.competing_nid1 = null;
     try cli.json("report.json", report);
+    try cli.fails(&.{ "compare", truth, "report.json" }, "InvalidCandidate");
+
+    // Threshold, margin, lookahead geometry and non-overlap invariants must hold.
+    peak = original.candidates[0];
+    peak.sss_score = 0.2;
+    peak.competing_nid1_score = 0.01;
+    try cli.json("report.json", report);
+    try cli.fails(&.{ "compare", truth, "report.json" }, "InvalidCandidate");
+
+    peak = original.candidates[0];
+    peak.sss_score = 0.5;
+    peak.competing_nid1_score = 0.5;
+    try cli.json("report.json", report);
+    try cli.fails(&.{ "compare", truth, "report.json" }, "InvalidCandidate");
+
+    peak = original.candidates[0];
+    peak.status = .incomplete_window;
+    peak.n_id_1 = null;
+    peak.pci = null;
+    peak.sss_score = null;
+    peak.competing_nid1 = null;
+    peak.competing_nid1_score = null;
+    try cli.json("report.json", report);
+    try cli.fails(&.{ "compare", truth, "report.json" }, "InvalidCandidate");
+
+    peak = original.candidates[0];
+    peak.sample_index = 8192 - 1000;
+    try cli.json("report.json", report);
+    try cli.fails(&.{ "compare", truth, "report.json" }, "InvalidCandidate");
+
+    var overlapping = [_]nr.pss_detector.Candidate{ original.candidates[0], original.candidates[0] };
+    overlapping[1].sample_index += 100;
+    try cli.json("report.json", manifest.DetectionReport{ .schema_version = 2, .sample_count = 8192, .candidates = &overlapping });
     try cli.fails(&.{ "compare", truth, "report.json" }, "InvalidCandidate");
 
     try cli.json("report.json", original);

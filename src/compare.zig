@@ -21,24 +21,38 @@ pub fn evaluate(truth: manifest.TruthManifest, detection: manifest.DetectionRepo
     try detection.validate();
     if (truth.sample_count != detection.sample_count) return error.SampleCountMismatch;
 
+    // Resolve the expected burst independently of candidate ordering.
+    var matched_index: ?usize = null;
+    var pss_only_index: ?usize = null;
+    if (truth.expected) |expected| {
+        for (detection.candidates, 0..) |candidate, i| {
+            if (candidate.status == .ambiguous_pss or candidate.status == .ambiguous_sss) continue;
+            if (candidate.sample_index != expected.sample_index or candidate.n_id_2 != expected.n_id_2) continue;
+            if (candidate.pci == expected.pci and candidate.n_id_1 == expected.n_id_1) {
+                matched_index = i;
+                break;
+            }
+            if (expected.pci != null and candidate.pci == null and pss_only_index == null) {
+                pss_only_index = i;
+            }
+        }
+    }
+
     var report: CompareReport = .{};
-    for (detection.candidates) |candidate| {
+    if (matched_index != null) {
+        report.matches = 1;
+        pss_only_index = null;
+    } else if (truth.expected != null) {
+        report.misses = 1;
+    }
+
+    for (detection.candidates, 0..) |candidate, i| {
         if (candidate.status == .ambiguous_pss or candidate.status == .ambiguous_sss) {
             report.ambiguous += 1;
             continue;
         }
-        if (truth.expected) |expected| {
-            if (report.matches == 0 and expected.sample_index == candidate.sample_index and expected.n_id_2 == candidate.n_id_2) {
-                // A correct PSS without the requested PCI is a miss, with no false identity claim.
-                if (expected.pci != null and candidate.pci == null) continue;
-                if (candidate.pci == expected.pci and candidate.n_id_1 == expected.n_id_1) {
-                    report.matches += 1;
-                    continue;
-                }
-            }
-        }
+        if (matched_index == i or pss_only_index == i) continue;
         report.false_alarms += 1;
     }
-    if (truth.expected != null and report.matches == 0) report.misses = 1;
     return report;
 }

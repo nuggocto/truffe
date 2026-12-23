@@ -189,16 +189,18 @@ samples starting at zero.
 
 Scores must be finite and lie in [0, 1]. Each runner-up score must be at
 most the winning score. The two identities in a scored pair must differ.
+Candidates must be spaced at least 512 samples apart, and every status must
+match the PSS/SSS thresholds, 2x margins and 1,608-sample lookahead geometry.
 
-`compare` requires equal sample counts. It accepts at most one match, always
-at the exact sample index and `n_id_2`. PSS-only truth accepts `pss_only` or
-`incomplete_window`. PCI truth requires `candidate_pci` with the exact
-`n_id_1` and `pci`. If timing and PSS identity are correct but the expected
-PCI is missing, either PSS-only status gives a miss alone. A wrong or
-invented PCI counts as a false alarm and leaves a miss unless another
-candidate matches. Other incorrect or extra accepted results also count
-as false alarms. Both ambiguous statuses increment `ambiguous` separately
-and cannot satisfy the expected burst.
+`compare` requires equal sample counts and evaluates candidates independently
+of their order. It accepts at most one match, always at the exact sample index
+and `n_id_2`. PSS-only truth accepts `pss_only` or `incomplete_window`. PCI
+truth requires `candidate_pci` with the exact `n_id_1` and `pci`. If timing and
+PSS identity are correct but the expected PCI is missing, a single PSS-only
+result at that offset gives a miss alone. A wrong or invented PCI counts as a
+false alarm and leaves a miss unless another candidate matches. Other incorrect
+or extra accepted results also count as false alarms. Both ambiguous statuses
+increment `ambiguous` separately and cannot satisfy the expected burst.
 
 ## Transform and detection conventions
 
@@ -270,6 +272,16 @@ The DM-RS comb occupies 144 resource elements at `k = 4m + (PCI mod 4)`.
 The remaining 432 carry QPSK symbols from an all-zero coded bit stream
 scrambled with the PCI-seeded Gold sequence. These blocks exercise the full
 resource grid without channel coding or a decodable MIB.
+
+Every complete-SSB 4x240 resource-element grid (PSS, SSS, 144 DM-RS pilots,
+432 PBCH QPSK symbols and guard zeros) is also cross-checked against SHA-256
+digests produced by compiling OCUDU's upstream C++ sequence and Gold-PRG
+headers (`pss_sequence_generator.h`, `sss_sequence_generator.h`,
+`pseudo_random_generator_initializers.h`,
+`pseudo_random_generator_sequence.h`) at commit
+`4baf4260014636f2b4adcca7eb0657cd890c0bd6` with `zig c++`, matching the
+synthesized time-domain `samples.cf32` files to within `7.5e-9` per `f32`
+component.
 
 | Directory | Expected status | Gain | PSS scale | Samples |
 | --- | --- | --- | --- | --- |
