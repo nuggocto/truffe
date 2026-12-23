@@ -25,6 +25,22 @@ zig build -Doptimize=safe  # safety-checked optimized build
 zig build -Doptimize=fast  # unchecked optimized build for benchmarks
 ```
 
+For local convenience, `mise.toml` exposes the same commands as tasks (mise is
+used strictly as a task runner here, not to manage tool versions):
+
+```sh
+mise tasks                 # list available local tasks
+mise run fmt               # format Zig source files
+mise run fmt:check         # check formatting
+mise run check             # compile check
+mise run test              # run unit tests
+mise run build             # debug build
+mise run build:safe        # safety-checked release build
+mise run build:fast        # unchecked release build for benchmarks
+mise run run -- --help     # run the truffe CLI with arguments
+mise run ci                # run fmt:check, check, test, and build:safe
+```
+
 Always report the exact optimize mode alongside any timing or CPU benchmark.
 
 ## Pinned standards and waveform profile
