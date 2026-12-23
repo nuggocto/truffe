@@ -163,16 +163,18 @@ pub fn build(b: *std.Build) void {
             target.query.zigTriple(b.graph.arena) catch @panic("out of memory")
         else
             null;
+        const cpu = target.query.serializeCpuAlloc(b.graph.arena) catch @panic("out of memory");
 
         const tui_forward = b.addRunFile(.zig_exe);
-        tui_forward.addArgs(&.{ "build", "tui", "-Dtui=true", b.fmt("-Doptimize={t}", .{optimize}) });
+        tui_forward.has_side_effects = true;
+        tui_forward.addArgs(&.{ "build", "tui", "-Dtui=true", b.fmt("-Doptimize={t}", .{optimize}), b.fmt("-Dcpu={s}", .{cpu}) });
         if (triple) |t| tui_forward.addArg(b.fmt("-Dtarget={s}", .{t}));
         tui_forward.addArg("--prefix");
         const staged = tui_forward.addOutputDirectoryArg("tui-prefix");
         tui_step.dependOn(&b.addInstallBinFile(staged.path(b, b.fmt("bin/{s}", .{bin_name})), bin_name).step);
 
         const demo_forward = b.addRunFile(.zig_exe);
-        demo_forward.addArgs(&.{ "build", "demo", "-Dtui=true", b.fmt("-Doptimize={t}", .{optimize}) });
+        demo_forward.addArgs(&.{ "build", "demo", "-Dtui=true", b.fmt("-Doptimize={t}", .{optimize}), b.fmt("-Dcpu={s}", .{cpu}) });
         if (triple) |t| demo_forward.addArg(b.fmt("-Dtarget={s}", .{t}));
         demo_forward.addArg("--");
         demo_forward.addPassthruArgs();

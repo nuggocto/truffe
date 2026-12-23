@@ -71,6 +71,8 @@ pub fn run(init: std.process.Init, rx: *Receiver, m: *Model, auto: bool) !void {
             const n = try posix.read(file.handle, input[used..]);
             if (n == 0) return;
             used += n;
+            // Honor Ctrl-C immediately even if an Escape byte arrived just before it.
+            if (std.mem.findScalar(u8, input[0..used], 3) != null) return;
             var offset: usize = 0;
             while (offset < used) {
                 if (input[offset] == 27 and used - offset == 1) break;
