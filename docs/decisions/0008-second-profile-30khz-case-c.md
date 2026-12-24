@@ -33,4 +33,4 @@ report to fit one common supported coarse grid and refinement bound.
 
 Commercial outdoor n78 verification (Orange PCI 793 and Vodafone PCI 690,
 both repeating at 20.000 ms) and exact reproduction commands live in the
-[book](../book.md#reproduce-the-measurements).
+[book](../book.md#outdoor-n78-recordings-in-murcia).

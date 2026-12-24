@@ -366,9 +366,10 @@ Scores must be finite and lie in [0, 1]. Each runner-up score must be at
 most the winning score. The two identities in a scored pair must differ.
 Candidates must be spaced at least 512 samples apart, and every status must
 match the PSS/SSS thresholds, 2x margins and 1,608-sample lookahead geometry.
-Schema 3 detection reports omit the capture profile. For each candidate,
-one supported grid must contain the coarse CFO and allow the refinement.
-The refined CFO must be finite and within one SCS of the coarse value.
+Schema 3 detection reports omit the capture profile. One common supported
+profile grid must contain every candidate's coarse CFO and bound every
+refinement. Each refined CFO must be finite and within one SCS of its
+coarse value.
 
 `compare` requires equal sample counts and evaluates candidates independently
 of their order. It accepts at most one match. Timing is exact by default.
