@@ -11,7 +11,7 @@ text { font: 16px "DejaVu Sans", sans-serif; fill: #203344 }
 .tick { font: 14px "DejaVu Sans Mono", monospace; fill: #42586a }
 </style>
 <text x="36.0" y="44.0" class="title" text-anchor="start">Search time per 20 ms capture</text>
-<text x="36.0" y="74.0" class="note" text-anchor="start">Intel Core Ultra 9 288V   /   Zig 0.17.1   /   153600 samples   /   4 SIMD lanes   /   Dash = 20 ms capture</text>
+<text x="36.0" y="74.0" class="note" text-anchor="start">Truffe 1.0.0   /   Intel Core Ultra 9 288V   /   Zig 0.17.1   /   153600 samples   /   4 SIMD lanes   /   Dash = 20 ms</text>
 <text x="36.0" y="113.0" class="note" text-anchor="start">Median wall time (log scale, ms)</text>
 <text x="718.0" y="113.0" class="note" text-anchor="end">Wall ms</text>
 <text x="815.0" y="113.0" class="note" text-anchor="end">CPU ms</text>

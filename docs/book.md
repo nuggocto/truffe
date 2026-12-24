@@ -1078,8 +1078,10 @@ It adds the specified shift and residual `--cfo-hz`, complex Gaussian
 noise and `--dc-re` / `--dc-im` before rounding and saturating each ADC
 component. `--snr-db` defaults to 30 dB relative to useful PSS power
 before filtering. Defaults are PCI 127, seed 7001, zero CFO and DC,
-`cs8` and the selected profile rate. Omit `--sfn` for an SSB without a
-valid MIB. Repeat the same options and seed to replay the same bytes.
+`cs8` and the selected profile rate. Omit `--sfn` to fill PBCH data REs
+with zero bits (for PCI 0, all-zero coded bits still coincide with a
+CRC-valid Polar codeword as noted in the fixture table). Repeat the same
+options and seed to replay the same bytes.
 
 ### Input and output contract
 
