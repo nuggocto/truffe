@@ -589,3 +589,54 @@ test "inspect and detect read a burst across the 64 KiB boundary and reject a no
     try cli.write("samples.cf32", bytes);
     try rejectedByBoth(&cli, "NonFiniteSample");
 }
+
+test "decode finds the encoded MIB in either profile and equalize keeps detect schema 3" {
+    for ([_][]const u8{ "15khz", "30khz" }, [_][]const u8{ "3", "7" }, [_]u3{ 3, 7 }) |profile, index, expected| {
+        var cli: Cli = .{ .tmp = testing.tmpDir(.{}) };
+        defer cli.deinit();
+        _ = try cli.run(&.{
+            "generate",    "ssb",   "--kind",       "ssb",     "--profile", profile, "--sfn",    "642",
+            "--ssb-index", index,   "--half-frame", "1",       "--k-ssb",   "22",    "--cfo-hz", "1250",
+            "--tap",       "0:1,0", "--tap",        "8:0.7,0",
+        }, 0);
+
+        const path = "ssb/capture.json";
+        const baseline = try cli.report(manifest.DetectionReport, &.{ "detect", path });
+        const detection = try cli.report(manifest.DetectionReport, &.{ "detect", path, "--equalize" });
+        try testing.expectEqual(3, detection.schema_version);
+        try testing.expectEqual(127, detection.candidates[0].pci.?);
+        try testing.expect(detection.candidates[0].sss_score.? > baseline.candidates[0].sss_score.?);
+
+        const decoded = try cli.report(manifest.DecodeReport, &.{ "decode", path });
+        try testing.expectEqual(1, decoded.candidates.len);
+        const row = decoded.candidates[0];
+        try testing.expect(row.crc_ok);
+        try testing.expectEqual(127, row.pci);
+        try testing.expectEqual(4096, row.sample_index);
+        try testing.expectEqual(642, row.sfn.?);
+        try testing.expectEqual(expected, row.ssb_index.?);
+        try testing.expectEqual(1, row.half_frame.?);
+        try testing.expectEqual(22, row.k_ssb.?);
+        const csv = try cli.run(&.{ "decode", path, "--format", "csv", "--equalize", "--l-max", if (expected == 7) "8" else "4" }, 0);
+        try testing.expect(std.mem.find(u8, csv, ",1,642,22,") != null);
+        try testing.expect(std.mem.endsWith(u8, csv, ",true\n"));
+    }
+}
+
+test "decode skips short blocks and withholds MIB fields on failure" {
+    var cli: Cli = .{ .tmp = testing.tmpDir(.{}) };
+    defer cli.deinit();
+    _ = try cli.run(&.{ "generate", "short", "--kind", "pss_sss", "--samples", "5704" }, 0);
+    const short = try cli.report(manifest.DecodeReport, &.{ "decode", "short/capture.json" });
+    try testing.expectEqual(0, short.candidates.len);
+
+    _ = try cli.run(&.{ "generate", "legacy", "--kind", "ssb" }, 0);
+    const report = try cli.report(manifest.DecodeReport, &.{ "decode", "legacy/capture.json" });
+    try testing.expectEqual(1, report.candidates.len);
+    try testing.expect(!report.candidates[0].crc_ok);
+    try testing.expectEqual(null, report.candidates[0].sfn);
+    _ = try cli.run(&.{ "decode", "legacy/capture.json", "--l-max", "64" }, 2);
+    _ = try cli.run(&.{ "generate", "bad", "--kind", "ssb", "--sfn", "1024" }, 2);
+    _ = try cli.run(&.{ "generate", "bad", "--kind", "pss", "--sfn", "10" }, 2);
+    _ = try cli.run(&.{ "generate", "bad", "--kind", "ssb", "--k-ssb", "2" }, 2);
+}

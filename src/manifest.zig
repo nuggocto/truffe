@@ -192,6 +192,64 @@ pub const DetectionReport = struct {
     }
 };
 
+pub const DecodeRow = struct {
+    pci: u16,
+    sample_index: usize,
+    cfo_hz: f64,
+    ssb_index: ?u3 = null,
+    half_frame: ?u1 = null,
+    sfn: ?u10 = null,
+    k_ssb: ?u5 = null,
+    subcarrier_spacing_common: ?u1 = null,
+    dmrs_type_a_position: ?u1 = null,
+    pdcch_config_sib1: ?u8 = null,
+    cell_barred: ?u1 = null,
+    intra_freq_reselection: ?u1 = null,
+    dmrs_score: f64,
+    dmrs_margin: f64,
+    crc_ok: bool,
+
+    pub fn init(candidate: detector.Candidate, result: nr.pbch.Result) DecodeRow {
+        var row: DecodeRow = .{
+            .pci = candidate.pci.?,
+            .sample_index = candidate.sample_index,
+            .cfo_hz = candidate.cfo_hz,
+            .dmrs_score = result.dmrs_score,
+            .dmrs_margin = result.dmrs_margin,
+            .crc_ok = result.mib != null,
+        };
+        if (result.mib) |mib| {
+            row.ssb_index = mib.ssb_index;
+            row.half_frame = mib.half_frame;
+            row.sfn = mib.sfn;
+            row.k_ssb = mib.k_ssb;
+            row.subcarrier_spacing_common = mib.subcarrier_spacing_common;
+            row.dmrs_type_a_position = mib.dmrs_type_a_position;
+            row.pdcch_config_sib1 = mib.pdcch_config_sib1;
+            row.cell_barred = mib.cell_barred;
+            row.intra_freq_reselection = mib.intra_freq_reselection;
+        }
+        return row;
+    }
+};
+
+pub const DecodeReport = struct {
+    candidates: []const DecodeRow,
+
+    fn writeCsv(self: DecodeReport, writer: *Writer) !void {
+        try writer.writeAll("pci,sample_index,cfo_hz,ssb_index,half_frame,sfn,k_ssb,subcarrier_spacing_common," ++
+            "dmrs_type_a_position,pdcch_config_sib1,cell_barred,intra_freq_reselection,dmrs_score,dmrs_margin,crc_ok\n");
+        for (self.candidates) |c| {
+            try writer.print("{d},{d},{d}", .{ c.pci, c.sample_index, c.cfo_hz });
+            inline for (.{ c.ssb_index, c.half_frame, c.sfn, c.k_ssb, c.subcarrier_spacing_common, c.dmrs_type_a_position, c.pdcch_config_sib1, c.cell_barred, c.intra_freq_reselection }) |field| {
+                try writer.writeByte(',');
+                if (field) |value| try writer.print("{d}", .{value});
+            }
+            try writer.print(",{d},{d},{}\n", .{ c.dmrs_score, c.dmrs_margin, c.crc_ok });
+        }
+    }
+};
+
 pub const Inspection = struct {
     schema_version: u32,
     profile: []const u8,

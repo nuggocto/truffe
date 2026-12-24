@@ -16,6 +16,61 @@ pub fn correctionForProfile(p: nr.Profile, cfo_hz: f64, k: usize) Complex {
     return Complex.expI(-2 * std.math.pi * cfo_hz * @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(p.sample_rate_hz)));
 }
 
+pub fn derotate(p: nr.Profile, window: *const Symbol, hz: f64, out: *Symbol) void {
+    for (out, window, 0..) |*y, x, k| y.* = x.mul(correctionForProfile(p, hz, k));
+}
+
+pub fn spectrum(p: nr.Profile, window: *const Symbol, hz: f64, bins: *Symbol) void {
+    derotate(p, window, hz, bins);
+    nr.fft.Plan(profile.fft_size).transformInPlace(bins, .forward);
+}
+
+/// The noise gain of the second difference filter [1, -2, 1] is six.
+pub fn noiseVariance(raw: []const Complex, estimates: []const Complex) f64 {
+    var residual: f64 = 0;
+    for (0..raw.len - 2) |i| {
+        residual += raw[i + 2].sub(raw[i + 1].scale(2)).add(raw[i]).magSq();
+    }
+
+    var power: f64 = 0;
+    for (estimates) |h| power += h.magSq();
+    return @max(residual / (6 * @as(f64, @floatFromInt(raw.len - 2))), 1e-12 * power / @as(f64, @floatFromInt(estimates.len)));
+}
+
+/// TS 38.211 section 5.2.1, with the first output at Nc = 1600.
+pub const Gold = struct {
+    x1: u31 = 1,
+    x2: u31,
+
+    pub fn init(seed: u31) Gold {
+        var g: Gold = .{ .x2 = seed };
+        g.skip(1600);
+        return g;
+    }
+
+    pub fn skip(self: *Gold, count: usize) void {
+        for (0..count) |_| _ = self.next();
+    }
+
+    pub fn next(self: *Gold) u1 {
+        const a = self.x1;
+        const b = self.x2;
+        self.x1 = (a >> 1) | ((a ^ (a >> 3)) << 30);
+        self.x2 = (b >> 1) | ((b ^ (b >> 1) ^ (b >> 2) ^ (b >> 3)) << 30);
+        return @truncate(a ^ b);
+    }
+
+    pub fn qpsk(self: *Gold) Complex {
+        const first = self.next();
+        return modulate(first, self.next());
+    }
+};
+
+pub fn modulate(first: u1, second: u1) Complex {
+    const level = 1.0 / std.math.sqrt2;
+    return .{ .re = if (first == 0) level else -level, .im = if (second == 0) level else -level };
+}
+
 fn mSequence(seed: [7]u1, tap: usize) Sequence {
     var bits: [length]u1 = undefined;
     bits[0..7].* = seed;

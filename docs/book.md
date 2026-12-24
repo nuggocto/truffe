@@ -5,7 +5,9 @@ signal (PSS) in an offline I/Q capture. It uses the secondary synchronization
 signal (SSS) to recover a candidate physical cell identity (PCI) when the
 evidence is strong enough. The receiver searches for carrier-frequency offset
 (CFO) over ±7,500 Hz at 15 kHz subcarrier spacing or ±15,000 Hz at 30 kHz.
-It has no channel equalizer. Cells can reuse a PCI.
+With `--equalize`, the receiver estimates the channel from PSS before scoring
+SSS. The separate `decode` command reads the broadcast master information
+block (MIB). Cells can reuse a PCI.
 
 ## Architecture
 
@@ -27,7 +29,9 @@ Blind search                         v
               refine CFO, extract SSS, test 336 identities
                                      |
 Candidate reporting                  v
-                     detect -> JSON or CSV with scores
+                                     +----> decode -> PBCH and MIB
+                                     |
+                        detect -> JSON or CSV scores
                                      |
 Separate evaluation                  v
   truth.json -----------------> compare (JSON report only)
@@ -47,8 +51,9 @@ The design records explain [global peak selection](decisions/0001-global-peak-se
 [linear FFT correlation](decisions/0004-fft-correlation.md),
 [SDR preprocessing](decisions/0005-real-capture-preprocessing.md),
 [the optional terminal](decisions/0006-optional-vaxis-tui.md),
-[release evidence](decisions/0007-reproducible-release-evidence.md) and
-[shared PSS templates](decisions/0008-second-profile-30khz-case-c.md).
+[release evidence](decisions/0007-reproducible-release-evidence.md),
+[shared PSS templates](decisions/0008-second-profile-30khz-case-c.md) and
+[SSS equalization and PBCH](decisions/0009-multipath-equalization-and-pbch-mib.md).
 
 ## Toolchain and workflow
 
@@ -203,7 +208,7 @@ short prefixes.
 | Total SSS lookahead | 1,608 samples (`1,096 + 512`) |
 | Cell ID space | 3 `N_ID_2` x 336 `N_ID_1` = 1,008 PCIs (`PCI = 3 * N_ID_1 + N_ID_2`) |
 
-Scope excludes PBCH/MIB/SIB decoding, polar/LDPC channel coding, MIMO, beam
+Scope excludes SIB decoding, LDPC channel coding, MIMO, beam
 tracking, uplink, real-time SDR streaming, and transmission.
 
 ## Run a capture
@@ -255,13 +260,82 @@ samples starting 36 samples before `--start`, including four short prefixes.
 
 For an impulse, `--start` gives the sample index. A unit complex tone uses a
 signed bin in units of SCS, defaulting to 1. Options follow the path arguments.
-All four commands write JSON to stdout by default and accept `--format csv`.
+All five commands write JSON to stdout by default and accept `--format csv`.
 Save JSON for `compare`.
 Use `--help` for syntax and `--version` for the package and standards editions.
 
 Exit code 0 means the command completed, including an empty result or a
 comparison with misses. Code 2 indicates a command or option parsing error.
 Code 1 indicates an input, generation or I/O error. Diagnostics go to stderr.
+
+### Generate and decode a MIB
+
+`generate --kind ssb` keeps the original fixture waveform unless you supply
+`--sfn` (0..1023). A coded block accepts `--ssb-index` (0..3 at 15 kHz or
+0..7 at 30 kHz), `--half-frame` (0 or 1) and `--k-ssb` (0..31). All three
+default to zero. The CLI sets common spacing to the selected profile, permits
+reselection and leaves the cell unbarred. The library exposes the other
+wire fields in `pbch.Mib`.
+
+```bash
+(
+  set -eu
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  zig build -Doptimize=safe
+  bin=zig-out/bin/truffe
+  "$bin" generate "$work/cell" --kind ssb --profile 30khz --sfn 642 \
+    --ssb-index 5 --half-frame 1 --k-ssb 22 --cfo-hz 1250
+  "$bin" detect "$work/cell/capture.json" --equalize
+  "$bin" decode "$work/cell/capture.json" --equalize --l-max 8
+  "$bin" decode "$work/cell/capture.json" --format csv
+)
+```
+
+`decode` runs the same blind search as `detect`. Only `candidate_pci` peaks
+with 2,156 samples available from the useful PSS start reach the decoder.
+The default maximum number of SSBs per half-frame is four at 15 kHz and
+eight at 30 kHz. Use `--l-max 4` or `--l-max 8` when the deployment differs.
+`--equalize` affects SSS only. PBCH always uses its own reference signals.
+
+JSON has a `candidates` array in peak order. CSV has one row per attempt.
+`dmrs_score` belongs to the validated hypothesis, or the strongest if both
+attempts fail. `dmrs_margin` is the strongest score minus the second score,
+zero for a tie. A failed CRC or inconsistent payload gives `crc_ok=false`
+with null MIB fields in JSON and empty fields in CSV. `compare` accepts
+the separate schema 3 `detect` report.
+
+### How PBCH recovers the MIB
+
+[TS 38.212 section 7.1](https://www.etsi.org/deliver/etsi_ts/138200_138299/138212/17.11.00_60/ts_138212v171100p.pdf#page=110)
+defines the broadcast coding chain. The encoder interleaves the 24 MIB
+message bits and eight timing and placement bits, then scrambles 29 of
+them. The half-frame bit and two SFN bits stay clear. CRC-24C protects
+the scrambled payload. The input interleaver distributes 56 bits among
+512 Polar positions. A sub-block permutation and repetition produce 864
+bits. A second Gold sequence depends on PCI and SSB index. The resulting
+432 QPSK symbols share the grid with 144 DM-RS pilots as specified by
+[TS 38.211 sections 7.3.3 and 7.4.1.4](https://www.etsi.org/deliver/etsi_ts/138200_138299/138211/17.11.00_60/ts_138211v171100p.pdf).
+
+1. Correct CFO and transform 512 samples at offsets 548, 1,096 and 1,644.
+   Extract signed bins −120..119. For each of eight pilot sequences, remove
+   the reference phase and sum adjacent channel products within symbols 1
+   and 3. Divide the magnitude by total pilot energy. Adjacent pilots can
+   agree even when the channel rotates across the whole band.
+2. Try the strongest hypothesis, then the runner-up if validation fails.
+   Interpolate complex channel estimates linearly in frequency, clamping
+   the edges. Each full symbol and each side of the SSS gap in symbol 2
+   gets its own estimate. This tolerates independent symbol phases.
+3. Estimate noise from second differences of the symbol 1 pilots. Multiply
+   each data bin by the conjugate channel and scale its real and imaginary
+   parts by `2√2 / σ²`. Undo the channel scrambling by changing signs and
+   add repeated log-likelihood ratios at their original Polar positions.
+4. The CRC-aided successive cancellation list decoder keeps eight paths
+   using min-sum metrics. Two fixed arrays hold parents and survivors.
+   Check CRC-24C in metric order, reverse the payload scrambling and
+   interleaving, and require the MIB choice bit to be zero. For four SSBs,
+   the DM-RS index must equal `ssb_index + 4 × half_frame`. For eight, the
+   DM-RS index gives the SSB index directly.
 
 ### Synthetic channels and SNR
 
@@ -294,7 +368,9 @@ All impairment values must be finite.
 
 ## File and report formats
 
-All reports and manifests use `schema_version = 3`. The CLI rejects unknown
+Manifests and the `detect`, `inspect` and `compare` reports use
+`schema_version = 3`. The separate [decode report](#generate-and-decode-a-mib)
+contains only the candidate array. The CLI rejects unknown
 fields and older schema versions. JSON inputs may be up to 65,536 bytes each.
 The loader resolves the I/Q filename relative to the capture manifest, so
 the working directory can be anywhere. It accepts a single regular filename and
@@ -337,7 +413,7 @@ remaining at the expected index. All bursts require a complete useful PSS.
 Generated truth records the useful start before channel delay and the injected
 CFO. The optional expected `cfo_hz` must be finite when supplied.
 
-The JSON reports use the following fields. CSV uses the same names in the
+The schema 3 reports use the following fields. CSV uses the same names in the
 order shown, with one header row. The capture CSV follows the field order
 in the example above.
 
@@ -630,6 +706,34 @@ timing and CFO. The note below the bars refers to `dense6` and `dense8`
 in the table.
 
 ![Exact, delay-window and known-sync hits for two, three and four taps. At 0 dB the six- and eight-tap channels never cleared the PSS gate.](plots/multipath.svg)
+
+### PSS-assisted SSS equalization
+
+Run `zig build eval -Doptimize=safe -- --equalize` to replay the paired
+5 ms trials above. `ma3_mmse` removes the known PSS signs from the 127
+CFO-corrected bins, then averages three adjacent channel estimates with
+replicated edges. The noise estimate is the mean squared magnitude of the
+125 raw second differences divided by six, floored at 10⁻¹² times the
+smoothed mean channel power. Each corrected SSS bin becomes
+`Y × conj(H) / (|H|² + σ²)`. This limits amplification in deep fades.
+Both modes use the same normalized non-coherent scorer and acceptance gates.
+
+Each cell gives baseline → equalized hits out of seven. Blind hits use the
+delay window. Both modes gave zero wrong PCIs across all 168 trials.
+
+| Channel | Blind clean | Blind +10 dB | Blind 0 dB | Known clean | Known +10 dB | Known 0 dB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| flat, mild, selective, near-CP, beyond-CP (each) | 7 → 7 | 7 → 7 | 7 → 7 | 7 → 7 | 7 → 7 | 7 → 7 |
+| equal | 7 → 7 | 4 → 4 | 3 → 3 | 7 → 7 | 7 → 7 | 7 → 7 |
+| dense6 | 7 → 7 | 7 → 7 | 0 → 0 | 7 → 7 | 7 → 7 | 1 → 7 |
+| dense8 | 7 → 7 | 7 → 7 | 0 → 0 | 7 → 7 | 6 → 7 | 2 → 7 |
+
+At 0 dB the dense channels still miss the PSS gate. The gains apply when
+the SSS scorer receives the correct timing, PSS identity and CFO.
+The flat-channel unit test recovered 49/49 identities from −6 to +10 dB
+with a winner/runner-up ratio above three and accepted 0/30 noise windows.
+With timing and CFO supplied, PBCH decoded 7/7 blocks at −4 dB on each
+of flat, dense6 and dense8 (PCI 793, Case C, seeds 0..6).
 
 ## Seeded 20 ms study
 
@@ -976,6 +1080,7 @@ before conversion and deletes both slices and the converted files on exit.
       --profile 30khz --format ci16_le --rate-hz 122880000 --shift-hz "$shift_hz"
     zig-out/bin/truffe inspect "$out/capture.json"
     zig-out/bin/truffe detect "$out/capture.json"
+    zig-out/bin/truffe decode "$out/capture.json" --l-max 8 --format csv
   }
 
   receive_n78 Orange 15966485 -39440000 \
@@ -1018,6 +1123,40 @@ two decimal places.
 The starts differ by 153,600 samples (20 ms). Refined CFOs differ by
 less than 0.7 Hz despite the change in PSS score. The detector received
 neither the CSI-RS IDs nor a predicted burst time.
+
+### MIBs from the three recordings
+
+The [Murcia download and conversion commands](#outdoor-n78-recordings-in-murcia)
+and the [Golden Sniffer reproduction script](#reproduce-the-measurements)
+include the exact `decode` invocations. These results use the default
+SSS scorer, no truth file and Zig 0.17.1 in `safe` mode. All six rows
+passed CRC-24C and the MIB consistency checks. Each pair is 20 ms apart,
+so the system frame number advances by two.
+
+| Recording | PCI | Useful start | CFO Hz | DM-RS score | SSB index | Half | SFN | k_SSB | Common SCS bit | Type A bit | PDCCH config SIB1 | Barred bit | Reselection bit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Golden Sniffer | 1007 | 79113 | 1634.986 | 0.979967 | 0 | 0 | 642 | 10 | 0 | 0 | 16 | 1 | 0 |
+| Golden Sniffer | 1007 | 232713 | 1635.673 | 0.978470 | 0 | 0 | 644 | 10 | 0 | 0 | 16 | 1 | 0 |
+| Orange | 793 | 31249 | 307.507 | 0.933419 | 5 | 0 | 750 | 22 | 1 | 1 | 164 | 1 | 0 |
+| Orange | 793 | 338449 | 190.466 | 0.928061 | 5 | 0 | 752 | 22 | 1 | 1 | 164 | 1 | 0 |
+| Vodafone | 690 | 1967 | −70.290 | 0.802057 | 6 | 0 | 584 | 6 | 1 | 1 | 164 | 0 | 0 |
+| Vodafone | 690 | 309167 | 490.640 | 0.789786 | 6 | 0 | 586 | 6 | 1 | 1 | 164 | 0 | 0 |
+
+The table preserves wire values. In FR1 the common spacing bit selects
+15 or 30 kHz and the Type A bit selects position 2 or 3. A barred bit of
+zero means barred. Reselection zero means allowed. These fields describe
+the recorded broadcasts at capture time.
+
+Across all peaks Golden Sniffer passed 2/2, Orange 7/8 and Vodafone 7/8.
+Orange PCI 793 at 330769 and Vodafone PCI 691 at 297101 failed validation.
+With `--equalize`, all six target rows still passed. Vodafone PCI 716 at
+294145 fell below the SSS gate, leaving six valid MIBs in seven attempts
+on that recording. This is one reason to keep the equalizer optional.
+
+The first Golden Sniffer block also supplies an encoder check. Packing
+the signs of the equalized channel symbols, real then imaginary and most
+significant bit first, gives 108 bytes. All 864 bits matched the encoder.
+The unit test stores only their SHA-256 digest.
 
 ### Menkuec / Estévez
 
@@ -1068,7 +1207,7 @@ samples. The measured span is 1,068,834 − 70,437 = 998,397, a drift of
 though integer peak positions alone cannot establish its cause.
 Both 10 ms and 20 ms are allowed by the
 [`ssb-PeriodicityServingCell` field in TS 38.331](https://www.etsi.org/deliver/etsi_ts/138300_138399/138331/18.06.00_60/ts_138331v180600p.pdf#page=1103).
-Truffe infers the spacing from detections and does no RRC decoding.
+Truffe infers the spacing from detections. The MIB does not carry this periodicity.
 
 ### Reproduce the measurements
 
@@ -1120,6 +1259,7 @@ convert_sigmf() {
 zig build convert -Doptimize=safe -- "$work/iq_basic.sc16" "$work/golden" \
   --format ci16_le --rate-hz 23040000 --shift-hz -7050000 > /dev/null
 measure_capture golden
+zig-out/bin/truffe decode "$work/golden/capture.json" --format csv
 convert_sigmf full
 for ((start=0; start<1100272; start+=153600)); do
   count=$((1100272 - start))
@@ -1237,6 +1377,7 @@ checks below are manual regression checks.
 | `src/nr_sync.zig` | PSS and SSS signs, subcarrier placement, symbols, conjugates and energies |
 | `src/generator.zig`, `src/iq.zig` | Deterministic waveform generation and explicit binary conversion |
 | `src/pss_detector.zig` | PSS scoring and peak selection, OFDM extraction and SSS identification |
+| `src/pbch.zig`, `src/pbch_polar.zig` | MIB packing, DM-RS, QPSK, rate matching, Polar coding and CRC-24C |
 | `src/manifest.zig`, `src/compare.zig` | Schemas, validation, report formatting and truth evaluation |
 | `src/main.zig` | CLI parsing, file I/O and allocations from the command's arena |
 | `src/capture_io.zig` | Shared manifest and I/Q loading with file and size checks |

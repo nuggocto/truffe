@@ -9,6 +9,7 @@ const eql = std.mem.eql;
 const Command = enum {
     generate,
     detect,
+    decode,
     inspect,
     compare,
     help,
@@ -17,6 +18,7 @@ const Command = enum {
     fn parse(arg: []const u8) ?Command {
         if (eql(u8, arg, "generate")) return .generate;
         if (eql(u8, arg, "detect")) return .detect;
+        if (eql(u8, arg, "decode")) return .decode;
         if (eql(u8, arg, "inspect")) return .inspect;
         if (eql(u8, arg, "compare")) return .compare;
         if (eql(u8, arg, "help") or eql(u8, arg, "-h") or eql(u8, arg, "--help")) {
@@ -34,6 +36,7 @@ const usage_text =
     \\
     \\  generate NEW_DIR    Write capture.json, samples.cf32 and truth.json
     \\  detect CAPTURE      Search for PSS peaks, CFO and candidate PCIs
+    \\  decode CAPTURE      Decode PBCH at complete candidate PCI peaks
     \\  inspect CAPTURE     Check capture.json and measure the signal
     \\  compare TRUTH DETECTION   Evaluate a JSON detection report against truth.json
     \\
@@ -44,6 +47,8 @@ const usage_text =
     \\  --start INDEX                     Useful PSS start or impulse index (4096)
     \\  --n-id-2 ID                       PSS identity 0, 1 or 2 (1)
     \\  --n-id-1 ID                       SSS identity 0..335 (42)
+    \\  --sfn N                           Encode a MIB for --kind ssb (0..1023)
+    \\  --ssb-index N --half-frame N --k-ssb N   With --sfn (defaults 0)
     \\  --beta-pss 1|sqrt2                PSS amplitude factor (1)
     \\  --gain-re REAL --gain-im IMAG     Burst gain (0.5 + 0.25j)
     \\  --tone-bin BIN                    Signed subcarrier bin (1)
@@ -52,6 +57,10 @@ const usage_text =
     \\  --tap DELAY:RE,IM                 Channel tap in samples, up to 16 taps
     \\  --seed U64                        Noise seed for --snr-db or noise (0)
     \\  --noise-rms RMS                   Complex RMS for noise alone (1)
+    \\
+    \\Receiver options
+    \\  --equalize                        Use PSS-assisted SSS equalization
+    \\  --l-max 4|8                       Decode only (15khz: 4, 30khz: 8)
     \\
     \\Comparison options
     \\  --timing-tolerance SAMPLES        Maximum absolute timing error (0)
@@ -80,22 +89,37 @@ const Options = struct {
     taps: [16]truffe.generator.Tap = undefined,
     tap_count: usize = 0,
     timing_tolerance: usize = 0,
+    equalize: bool = false,
+    l_max: ?truffe.pbch.LMax = null,
+    sfn: ?u10 = null,
+    ssb_index: ?u3 = null,
+    half_frame: ?u1 = null,
+    k_ssb: ?u5 = null,
 
     const Kind = std.meta.Tag(truffe.generator.Waveform);
 
     fn parse(args: []const []const u8, command: Command) !Options {
-        if (args.len % 2 != 0) return error.MissingOptionValue;
         var options: Options = .{};
         var i: usize = 0;
-        while (i < args.len) : (i += 2) {
+        while (i < args.len) {
             const key = args[i];
-            const value = args[i + 1];
+            i += 1;
+            if ((command == .detect or command == .decode) and eql(u8, key, "--equalize")) {
+                options.equalize = true;
+                continue;
+            }
+
+            if (i == args.len) return error.MissingOptionValue;
+            const value = args[i];
+            i += 1;
             if (command == .help or command == .version) {
                 return error.UnknownOption;
             } else if (eql(u8, key, "--format")) {
                 options.format = std.meta.stringToEnum(manifest.Format, value) orelse return error.InvalidFormat;
             } else if (command == .compare and eql(u8, key, "--timing-tolerance")) {
                 options.timing_tolerance = try std.fmt.parseInt(usize, value, 10);
+            } else if (command == .decode and eql(u8, key, "--l-max")) {
+                options.l_max = if (eql(u8, value, "4")) .four else if (eql(u8, value, "8")) .eight else return error.InvalidLMax;
             } else if (command != .generate) {
                 return error.UnknownOption;
             } else if (eql(u8, key, "--profile")) {
@@ -110,6 +134,14 @@ const Options = struct {
                 options.n_id_2 = try std.fmt.parseInt(u8, value, 10);
             } else if (eql(u8, key, "--n-id-1")) {
                 options.n_id_1 = try std.fmt.parseInt(u16, value, 10);
+            } else if (eql(u8, key, "--sfn")) {
+                options.sfn = try std.fmt.parseInt(u10, value, 10);
+            } else if (eql(u8, key, "--ssb-index")) {
+                options.ssb_index = try std.fmt.parseInt(u3, value, 10);
+            } else if (eql(u8, key, "--half-frame")) {
+                options.half_frame = try std.fmt.parseInt(u1, value, 10);
+            } else if (eql(u8, key, "--k-ssb")) {
+                options.k_ssb = try std.fmt.parseInt(u5, value, 10);
             } else if (eql(u8, key, "--beta-pss")) {
                 options.beta_pss = if (eql(u8, value, "1"))
                     1
@@ -144,6 +176,9 @@ const Options = struct {
         }
 
         const kind = options.kind;
+        if (options.sfn != null and kind != .ssb) return error.UnexpectedMib;
+        if (options.sfn == null and (options.ssb_index != null or options.half_frame != null or options.k_ssb != null))
+            return error.MissingSfn;
         const has_sss = kind == .pss_sss or kind == .ssb;
         const has_pss = kind == .pss or has_sss;
         if (!has_sss and options.n_id_1 != null) return error.UnexpectedSssOption;
@@ -165,6 +200,13 @@ const Options = struct {
                 .pss_useful_start = self.start orelse 4096,
                 .n_id_2 = self.n_id_2 orelse 1,
                 .n_id_1 = self.n_id_1 orelse 42,
+                .mib = if (self.sfn) |sfn| .{
+                    .sfn = sfn,
+                    .ssb_index = self.ssb_index orelse 0,
+                    .half_frame = self.half_frame orelse 0,
+                    .k_ssb = self.k_ssb orelse 0,
+                    .subcarrier_spacing_common = @intFromBool(self.profile.subcarrier_spacing_hz == 30000),
+                } else null,
                 .beta_pss = self.beta_pss orelse 1,
                 .gain = .{ .re = self.gain_re orelse 0.5, .im = self.gain_im orelse 0.25 },
                 .impairments = .{
@@ -237,7 +279,7 @@ fn run(arena: Allocator, io: Io, stdout: *Io.Writer, command: Command, paths: []
     switch (command) {
         .generate => try manifest.writeReport(stdout, options.format, try generate(arena, io, paths[0], options)),
         .inspect => try manifest.writeReport(stdout, options.format, try inspect(arena, io, paths[0])),
-        .detect => {
+        .detect, .decode => {
             const capture = try truffe.capture_io.loadCapture(arena, io, paths[0]);
             const templates = try arena.create(truffe.nr_sync.PssTemplates);
             templates.init();
@@ -245,10 +287,27 @@ fn run(arena: Allocator, io: Io, stdout: *Io.Writer, command: Command, paths: []
             correlator.init(templates);
             const workspace = try arena.create(detector.Workspace);
             var out: [detector.max_candidates]detector.Candidate = undefined;
+            const search = detector.searchWithOptions(capture.profile, capture.samples, correlator, workspace, &out, .{
+                .equalize_sss = options.equalize,
+            });
+            if (command == .decode) {
+                const l_max = options.l_max orelse truffe.pbch.LMax.forProfile(capture.profile);
+                var rows: [detector.max_candidates]manifest.DecodeRow = undefined;
+                var count: usize = 0;
+                for (search.candidates) |candidate| {
+                    if (candidate.status != .candidate_pci) continue;
+                    const burst = capture.samples[candidate.sample_index..];
+                    if (burst.len < truffe.pbch.lookahead) continue;
+                    const result = try truffe.pbch.decodeSsb(burst, candidate.pci.?, candidate.cfo_hz, capture.profile, l_max);
+                    rows[count] = manifest.DecodeRow.init(candidate, result);
+                    count += 1;
+                }
+                return manifest.writeReport(stdout, options.format, manifest.DecodeReport{ .candidates = rows[0..count] });
+            }
             const report: manifest.DetectionReport = .{
                 .schema_version = manifest.schema_version,
                 .sample_count = capture.samples.len,
-                .candidates = detector.searchWithProfile(capture.profile, capture.samples, correlator, workspace, &out).candidates,
+                .candidates = search.candidates,
             };
             try manifest.writeReport(stdout, options.format, report);
         },
@@ -288,7 +347,7 @@ pub fn main(init: std.process.Init) !u8 {
         }
     }
     const path_count: usize = switch (command) {
-        .generate, .inspect, .detect => 1,
+        .generate, .inspect, .detect, .decode => 1,
         .compare => 2,
         .help, .version => 0,
     };

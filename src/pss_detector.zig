@@ -69,10 +69,6 @@ fn splitOffset(profile: nr.Profile, window: *const Symbol, reference: *const Sym
     return phaseOffset(profile, last.mulConj(first), half);
 }
 
-fn derotate(profile: nr.Profile, symbol: *Symbol, window: *const Symbol, hz: f64) void {
-    for (symbol, window, 0..) |*y, x, k| y.* = x.mul(nr.nr_sync.correctionForProfile(profile, hz, k));
-}
-
 pub fn estimateCfo(window: *const Symbol, templates: *const PssTemplates, peak: Peak) f64 {
     return traceCfo(window, templates, peak).final_hz;
 }
@@ -97,7 +93,7 @@ pub fn traceCfoWithProfile(profile: nr.Profile, window: *const Symbol, templates
 
     // Uneven PSS power shifts the effective center of each half. A second pass reduces this bias.
     var corrected: Symbol = undefined;
-    derotate(profile, &corrected, window, first);
+    nr.nr_sync.derotate(profile, window, first, &corrected);
     const refined = first + (splitOffset(profile, &corrected, &templates.conjugates[peak.n_id_2]) orelse return trace);
     trace.second_pass_hz = refined;
     if (@abs(refined - coarse) <= @as(f64, @floatFromInt(profile.subcarrier_spacing_hz))) trace.final_hz = refined;
@@ -141,18 +137,60 @@ pub fn scoreSssSpectrum(window: *const Symbol, n_id_2: u8, cfo_hz: f64, out_scor
 
 pub fn scoreSssSpectrumWithProfile(profile: nr.Profile, window: *const Symbol, n_id_2: u8, cfo_hz: f64, out_scores: ?*[nr.n_id_1_count]f64) ?SssScores {
     if (n_id_2 >= nr.n_id_2_count) return null;
+    const band = syncBand(profile, window, cfo_hz);
+    return scoreBand(&band, n_id_2, out_scores);
+}
+
+const Band = [nr.sss_len]Complex;
+
+fn syncBand(profile: nr.Profile, window: *const Symbol, cfo_hz: f64) Band {
     var symbol: Symbol = undefined;
-    derotate(profile, &symbol, window, cfo_hz);
-    nr.fft.Plan(size).transformInPlace(&symbol, .forward);
+    nr.nr_sync.spectrum(profile, window, cfo_hz, &symbol);
+    var band: Band = undefined;
+    for (&band, 0..) |*y, n| y.* = symbol[nr.nr_sync.syncBin(n)];
+    return band;
+}
 
-    var band: [nr.sss_len]Complex = undefined;
+fn bandEnergy(band: *const Band) ?f64 {
     var energy: f64 = 0;
-    for (&band, 0..) |*y, n| {
-        y.* = symbol[nr.nr_sync.syncBin(n)];
-        energy += y.magSq();
-    }
+    for (band) |y| energy += y.magSq();
     if (!std.math.isFinite(energy) or energy < min_sss_energy) return null;
+    return energy;
+}
 
+pub fn scoreSssEqualized(pss_window: []const Complex, sss_window: []const Complex, n_id_2: u8, cfo_hz: f64, profile: nr.Profile) ?SssScores {
+    return scoreSssEqualizedSpectrum(pss_window, sss_window, n_id_2, cfo_hz, profile, null);
+}
+
+/// ma3_mmse uses the PSS as a pilot. A constant phase shift between symbols cancels in scoreBand.
+pub fn scoreSssEqualizedSpectrum(
+    pss_window: []const Complex,
+    sss_window: []const Complex,
+    n_id_2: u8,
+    cfo_hz: f64,
+    profile: nr.Profile,
+    out_scores: ?*[nr.n_id_1_count]f64,
+) ?SssScores {
+    if (pss_window.len != size or sss_window.len != size) return null;
+    var signs: nr.nr_sync.Sequence = undefined;
+    nr.nr_sync.pss(n_id_2, &signs) catch return null;
+    var raw = syncBand(profile, pss_window[0..size], cfo_hz);
+    var band = syncBand(profile, sss_window[0..size], cfo_hz);
+    _ = bandEnergy(&raw) orelse return null;
+    _ = bandEnergy(&band) orelse return null;
+
+    for (&raw, signs) |*h, sign| h.* = h.scale(@floatFromInt(sign));
+    var estimates: Band = undefined;
+    for (&estimates, 0..) |*h, n| {
+        h.* = raw[n -| 1].add(raw[n]).add(raw[@min(raw.len - 1, n + 1)]).scale(1.0 / 3.0);
+    }
+    const sigma2 = nr.nr_sync.noiseVariance(&raw, &estimates);
+    for (&band, estimates) |*y, h| y.* = y.mulConj(h).scale(1 / (h.magSq() + sigma2));
+    return scoreBand(&band, n_id_2, out_scores);
+}
+
+fn scoreBand(band: *const Band, n_id_2: u8, out_scores: ?*[nr.n_id_1_count]f64) ?SssScores {
+    const energy = bandEnergy(band) orelse return null;
     var best: SssHypothesis = .{ .id = 0, .score = -1 };
     var second = best;
 
@@ -186,7 +224,11 @@ pub fn scoreSssSpectrumWithProfile(profile: nr.Profile, window: *const Symbol, n
     return .{ .best = best, .second = second };
 }
 
-fn identify(profile: nr.Profile, candidate: *Candidate, samples: []const Complex) void {
+pub const SearchOptions = struct {
+    equalize_sss: bool = false,
+};
+
+fn identify(profile: nr.Profile, candidate: *Candidate, samples: []const Complex, options: SearchOptions) void {
     if (candidate.status == .ambiguous_pss) return;
     const burst = samples[candidate.sample_index..];
     if (burst.len < profile.sssLookaheadSamples()) {
@@ -195,7 +237,10 @@ fn identify(profile: nr.Profile, candidate: *Candidate, samples: []const Complex
     }
 
     const window = burst[profile.sssUsefulOffsetSamples()..][0..size];
-    const scores = scoreSssSpectrumWithProfile(profile, window, candidate.n_id_2, candidate.cfo_hz, null) orelse return;
+    const scores = (if (options.equalize_sss)
+        scoreSssEqualized(burst[0..size], window, candidate.n_id_2, candidate.cfo_hz, profile)
+    else
+        scoreSssSpectrumWithProfile(profile, window, candidate.n_id_2, candidate.cfo_hz, null)) orelse return;
     const best = scores.best;
     const second = scores.second;
     if (best.score < min_sss_score) return;
@@ -357,7 +402,7 @@ pub fn searchDirectWithProfile(
         count += 1;
     }
     const selected = selectPeaks(Peak, scratch[0..count]);
-    return .{ .candidates = buildCandidates(profile, samples, templates, selected, out), .max_score = max_score };
+    return .{ .candidates = buildCandidates(profile, samples, templates, selected, out, .{}), .max_score = max_score };
 }
 
 pub const fft_block_size = 2048;
@@ -587,6 +632,18 @@ pub fn FftCorrelatorWithLanes(comptime lanes: usize) type {
             out: *[max_candidates]Candidate,
             observer: anytype,
         ) SearchResult {
+            return self.searchImpl(profile, samples, ws, out, .{}, observer);
+        }
+
+        fn searchImpl(
+            self: *const Self,
+            profile: nr.Profile,
+            samples: []const Complex,
+            ws: *Workspace,
+            out: *[max_candidates]Candidate,
+            options: SearchOptions,
+            observer: anytype,
+        ) SearchResult {
             const observe = comptime std.meta.hasMethod(@TypeOf(observer), "lap");
             const trace_scores = comptime std.meta.hasMethod(@TypeOf(observer), "score");
             const windows = windowCount(samples.len);
@@ -642,16 +699,23 @@ pub fn FftCorrelatorWithLanes(comptime lanes: usize) type {
             var exact: [max_candidates]Peak = undefined;
             const selected = selectPeaksExact(ws.peaks[0..count], samples, self.templates, &exact);
             if (observe) observer.lap(.select);
-            result.candidates = buildCandidates(profile, samples, self.templates, selected, out);
+            result.candidates = buildCandidates(profile, samples, self.templates, selected, out, options);
             return result;
         }
     };
 }
 
-fn buildCandidates(profile: nr.Profile, samples: []const Complex, templates: *const PssTemplates, selected: []const Peak, out: *[max_candidates]Candidate) []const Candidate {
+fn buildCandidates(
+    profile: nr.Profile,
+    samples: []const Complex,
+    templates: *const PssTemplates,
+    selected: []const Peak,
+    out: *[max_candidates]Candidate,
+    options: SearchOptions,
+) []const Candidate {
     for (selected, out[0..selected.len]) |peak, *candidate| {
         candidate.* = Candidate.fromPeak(profile, peak, samples[peak.sample_index..][0..size], templates);
-        identify(profile, candidate, samples);
+        identify(profile, candidate, samples, options);
     }
     return out[0..selected.len];
 }
@@ -662,7 +726,18 @@ pub fn search(samples: []const Complex, correlator: *const FftCorrelator, worksp
 }
 
 pub fn searchWithProfile(profile: nr.Profile, samples: []const Complex, correlator: *const FftCorrelator, workspace: *Workspace, out: *[max_candidates]Candidate) SearchResult {
-    return correlator.searchProfileWithObserver(profile, samples, workspace, out, {});
+    return searchWithOptions(profile, samples, correlator, workspace, out, .{});
+}
+
+pub fn searchWithOptions(
+    profile: nr.Profile,
+    samples: []const Complex,
+    correlator: *const FftCorrelator,
+    workspace: *Workspace,
+    out: *[max_candidates]Candidate,
+    options: SearchOptions,
+) SearchResult {
+    return correlator.searchImpl(profile, samples, workspace, out, options, {});
 }
 
 pub fn detect(samples: []const Complex, correlator: *const FftCorrelator, workspace: *Workspace, out: *[max_candidates]Candidate) []const Candidate {
@@ -1189,4 +1264,46 @@ test "diagnostics preserve search scores through direct fallback and both refine
     try std.testing.expectEqual(scoreSss(sss, peak.n_id_2, cfo.final_hz).?, scores);
     try std.testing.expectEqual(scores.best.score, spectrum[scores.best.id]);
     try std.testing.expectEqual(scores.second.score, spectrum[scores.second.id]);
+}
+
+test "ma3_mmse recovers flat AWGN through -6 dB and rejects independent noise windows" {
+    var samples: [36 + 2156]Complex = undefined;
+    const pss = samples[36..][0..size];
+    const sss = samples[36 + 1096 ..][0..size];
+    for ([_]f64{ -6, -4, -2, 0, 3, 6, 10 }) |snr| {
+        for (coarse_cfo_grid, 0..) |hz, i| {
+            var burst = test_burst;
+            burst.impairments = .{ .snr_db = snr, .cfo_hz = hz, .seed = 2100 + i };
+            try nr.generator.generate(.{ .ssb = burst }, &samples);
+            const scores = scoreSssEqualized(pss, sss, burst.n_id_2, hz, default_profile).?;
+            try std.testing.expect(scores.accepted());
+            try std.testing.expect(scores.best.score > 3 * scores.second.score);
+            try std.testing.expectEqual(burst.n_id_1, scores.best.id);
+        }
+    }
+    for (2000..2030) |seed| {
+        try nr.generator.generate(.{ .noise = .{ .seed = seed } }, &samples);
+        const scores = scoreSssEqualized(pss, sss, 1, 0, default_profile).?;
+        try std.testing.expect(!scores.accepted());
+    }
+}
+
+test "ma3_mmse preserves the whole SSS spectrum under PSS boost and a relative phase jump" {
+    var samples: [36 + 2156]Complex = undefined;
+    const pss = samples[36..][0..size];
+    const sss = samples[36 + 1096 ..][0..size];
+    var reference: [nr.n_id_1_count]f64 = undefined;
+    var actual: [nr.n_id_1_count]f64 = undefined;
+    var burst = test_burst;
+    try nr.generator.generate(.{ .ssb = burst }, &samples);
+    const scores = scoreSssEqualizedSpectrum(pss, sss, 1, 0, default_profile, &reference).?;
+    try std.testing.expectEqual(42, scores.best.id);
+    burst.beta_pss = std.math.sqrt2;
+    try nr.generator.generate(.{ .ssb = burst }, &samples);
+    for (sss) |*x| x.* = x.mul(Complex.expI(2.4));
+    _ = scoreSssEqualizedSpectrum(pss, sss, 1, 0, default_profile, &actual).?;
+    for (reference, actual) |a, b| try std.testing.expectApproxEqAbs(a, b, 1e-12);
+    try std.testing.expectEqual(null, scoreSssEqualized(pss[1..], sss, 1, 0, default_profile));
+    @memset(pss, .{});
+    try std.testing.expectEqual(null, scoreSssEqualized(pss, sss, 1, 0, default_profile));
 }

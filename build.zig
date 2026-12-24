@@ -84,6 +84,8 @@ pub fn build(b: *std.Build) void {
         }),
     });
     check_step.dependOn(&study.step);
+    const study_tests = b.addTest(.{ .root_module = study.root_module });
+    check_step.dependOn(&study_tests.step);
     const eval = b.addRunArtifact(study);
     eval.addPassthruArgs();
     b.step("eval", "Measure blind detection on seeded 5 ms captures").dependOn(&eval.step);
@@ -155,6 +157,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&verify.step);
     test_step.dependOn(&run_cli_tests.step);
     test_step.dependOn(&run_mod_tests.step);
+    test_step.dependOn(&b.addRunArtifact(study_tests).step);
     test_step.dependOn(&run_exe_tests.step);
     test_step.dependOn(&b.addRunArtifact(convert_tests).step);
     test_step.dependOn(&b.addRunArtifact(real_world_tests).step);
