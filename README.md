@@ -6,6 +6,13 @@ synchronization signal (PSS), estimates carrier-frequency offset (CFO)
 and uses the secondary signal (SSS) to recover a candidate physical cell
 identity (PCI). Cells can reuse a PCI, so it cannot identify an operator.
 
+![Truffe terminal demo showing PSS correlation, CFO convergence, 336 SSS hypotheses and PCI lock](docs/tui-demo.gif)
+
+Run the interactive terminal demo locally on Linux with
+`zig build demo -Dtui=true -Doptimize=safe` (fetches Vaxis), or try the
+zero-import WebAssembly receiver in your browser at
+[truffe.nuggocto.com](https://truffe.nuggocto.com).
+
 The receiver supports two FR1 profiles from 3GPP TS 38.211 and TS 38.213
 Release 17, v17.11.0. Both expect a centered SS/PBCH block (SSB) and
 normal cyclic prefixes. The receiver searches seven CFOs and refines each
