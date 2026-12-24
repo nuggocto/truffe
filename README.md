@@ -8,8 +8,9 @@ cell identity (PCI). Cells can reuse a PCI. It cannot identify an operator.
 The receiver supports two FR1 profiles from 3GPP TS 38.211 and TS 38.213
 Release 17, v17.11.0. Both expect a centered SS/PBCH block (SSB) and
 normal cyclic prefixes. The receiver searches seven CFOs and refines each
-retained peak. It does no PBCH, MIB or SIB decoding, polar or LDPC coding,
-or live SDR streaming.
+retained peak. Optional `--equalize` applies PSS-assisted MMSE equalization
+to SSS, and `decode` recovers PBCH DM-RS timing and the Polar-coded MIB
+with CRC-24C. It does no SIB decoding, LDPC coding, or live SDR streaming.
 
 | SSB pattern | Spacing | Sample rate | CFO grid |
 | --- | ---: | ---: | ---: |
