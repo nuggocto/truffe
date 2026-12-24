@@ -28,5 +28,9 @@ with one correlator and checks both CFO estimators. A future profile with
 different normalized offsets or bin placement would need new references.
 
 Schema 3 keeps the full profile name in the capture manifest. Standalone
-detection reports omit it, so comparison accepts a candidate when one
-supported grid explains both its coarse offset and its refinement.
+detection reports omit it, so validation requires every candidate in a
+report to fit one common supported coarse grid and refinement bound.
+
+Commercial outdoor n78 verification (Orange PCI 793 and Vodafone PCI 690,
+both repeating at 20.000 ms) and exact reproduction commands live in the
+[book](../book.md#reproduce-the-measurements).
