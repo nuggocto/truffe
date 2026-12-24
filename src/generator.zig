@@ -6,6 +6,19 @@ const cp = profile.cpLenForSlotSymbol(profile.ssb_first_symbol_in_slot);
 
 pub const Tap = struct { delay: usize, gain: Complex };
 
+pub const mild = [_]Tap{
+    .{ .delay = 0, .gain = .{ .re = 1 } },
+    .{ .delay = 3, .gain = .{ .im = 0.4 } },
+};
+pub const dense6 = equalTaps(&.{ 0, 5, 11, 17, 23, 30 });
+pub const dense8 = equalTaps(&.{ 0, 4, 9, 14, 19, 24, 29, 35 });
+
+pub fn equalTaps(comptime delays: []const usize) [delays.len]Tap {
+    var taps: [delays.len]Tap = undefined;
+    for (delays, &taps) |d, *t| t.* = .{ .delay = d, .gain = .{ .re = 1 } };
+    return taps;
+}
+
 pub const Impairments = struct {
     cfo_hz: f64 = 0,
     snr_db: ?f64 = null,

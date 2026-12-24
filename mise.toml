@@ -20,6 +20,10 @@ run = "zig build test"
 description = "Build debug binary"
 run = "zig build"
 
+[tasks.wasm]
+description = "Build the freestanding WebAssembly receiver"
+run = "zig build wasm -Doptimize=small"
+
 [tasks."build:safe"]
 description = "Build safety-checked optimized binary"
 run = "zig build -Doptimize=safe"

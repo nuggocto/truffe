@@ -632,10 +632,10 @@ pub fn FftCorrelatorWithLanes(comptime lanes: usize) type {
             out: *[max_candidates]Candidate,
             observer: anytype,
         ) SearchResult {
-            return self.searchImpl(profile, samples, ws, out, .{}, observer);
+            return self.searchWithOptionsAndObserver(profile, samples, ws, out, .{}, observer);
         }
 
-        fn searchImpl(
+        pub fn searchWithOptionsAndObserver(
             self: *const Self,
             profile: nr.Profile,
             samples: []const Complex,
@@ -656,6 +656,8 @@ pub fn FftCorrelatorWithLanes(comptime lanes: usize) type {
                 const block_energy = ws.unpack(block);
                 const finite = std.math.isFinite(block_energy);
                 if (observe) observer.lap(.unpack);
+                // Every window in a silent block fails the energy gate.
+                if (block_energy == 0) continue;
                 if (finite) {
                     ws.windowEnergies(block);
                     if (observe) observer.lap(.energy);
@@ -737,7 +739,7 @@ pub fn searchWithOptions(
     out: *[max_candidates]Candidate,
     options: SearchOptions,
 ) SearchResult {
-    return correlator.searchImpl(profile, samples, workspace, out, options, {});
+    return correlator.searchWithOptionsAndObserver(profile, samples, workspace, out, options, {});
 }
 
 pub fn detect(samples: []const Complex, correlator: *const FftCorrelator, workspace: *Workspace, out: *[max_candidates]Candidate) []const Candidate {

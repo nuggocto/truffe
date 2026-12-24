@@ -217,14 +217,10 @@ fn tap(delay: usize, re: f64, im: f64) gen.Tap {
     return .{ .delay = delay, .gain = .{ .re = re, .im = im } };
 }
 
-pub fn equalTaps(comptime delays: []const usize) [delays.len]gen.Tap {
-    var taps: [delays.len]gen.Tap = undefined;
-    for (delays, &taps) |d, *t| t.* = tap(d, 1, 0);
-    return taps;
-}
+pub const equalTaps = gen.equalTaps;
 
 pub const Channel = struct { name: []const u8, taps: []const gen.Tap };
-pub const mild: Channel = .{ .name = "mild", .taps = &.{ tap(0, 1, 0), tap(3, 0, 0.4) } };
+pub const mild: Channel = .{ .name = "mild", .taps = &gen.mild };
 pub const channels = [_]Channel{
     .{ .name = "flat", .taps = &.{tap(0, 1, 0)} },
     mild,
@@ -236,8 +232,8 @@ pub const channels = [_]Channel{
         .{ .delay = 28, .gain = nr.Complex.expI(-0.8).scale(0.5) },
     } },
     .{ .name = "beyond-CP", .taps = &.{ tap(0, 0.75, 0), tap(44, 0, 0.66) } },
-    .{ .name = "dense6", .taps = &equalTaps(&.{ 0, 5, 11, 17, 23, 30 }) },
-    .{ .name = "dense8", .taps = &equalTaps(&.{ 0, 4, 9, 14, 19, 24, 29, 35 }) },
+    .{ .name = "dense6", .taps = &gen.dense6 },
+    .{ .name = "dense8", .taps = &gen.dense8 },
 };
 
 pub const multipath_snrs = [_]?f64{ null, 10, 0 };

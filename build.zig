@@ -44,9 +44,39 @@ pub fn build(b: *std.Build) void {
         .root_module = exe_mod,
     });
 
-    const check_step = b.step("check", "Compile the CLI, tools and tests");
+    const check_step = b.step("check", "Compile the CLI, WebAssembly receiver, tools and tests");
     check_step.dependOn(&mod_tests.step);
     check_step.dependOn(&exe_tests.step);
+
+    const wasm_target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding });
+    const wasm_optimize = if (b.user_input_options.contains("optimize") or b.graph.release_mode != .off) optimize else .small;
+    const wasm_core = b.createModule(.{
+        .root_source_file = b.path("src/root.zig"),
+        .target = wasm_target,
+        .optimize = wasm_optimize,
+    });
+    wasm_core.addAnonymousImport("package", .{ .root_source_file = b.path("build.zig.zon") });
+    const wasm = b.addExecutable(.{
+        .name = "truffe",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/wasm.zig"),
+            .target = wasm_target,
+            .optimize = wasm_optimize,
+            .imports = &.{.{ .name = "truffe", .module = wasm_core }},
+        }),
+    });
+    wasm.rdynamic = true;
+    wasm.entry = .disabled;
+    b.step("wasm", "Install the freestanding WebAssembly receiver").dependOn(&b.addInstallArtifact(wasm, .{}).step);
+
+    const wasm_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/wasm.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "truffe", .module = truffe_mod }},
+    }) });
+    check_step.dependOn(&wasm.step);
+    check_step.dependOn(&wasm_tests.step);
 
     const sampler = b.createModule(.{
         .root_source_file = b.path("tools/sample_ssb.zig"),
@@ -182,6 +212,8 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&verify.step);
     test_step.dependOn(&run_cli_tests.step);
     test_step.dependOn(&run_mod_tests.step);
+    test_step.dependOn(&wasm.step);
+    test_step.dependOn(&b.addRunArtifact(wasm_tests).step);
     test_step.dependOn(&b.addRunArtifact(study_tests).step);
     test_step.dependOn(&run_exe_tests.step);
     test_step.dependOn(&b.addRunArtifact(convert_tests).step);
