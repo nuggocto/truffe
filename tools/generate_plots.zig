@@ -311,8 +311,8 @@ fn benchmark(s: Svg) !void {
         "Bars show median wall time on a logarithmic scale starting at 1 ms. The dashed " ++
             "marker shows capture duration. CPU medians and wall speedups follow each bar.",
     );
-    try s.label(36, 74, "note", .start, "{s}   /   Zig {s}   /   {d} samples   /   {d} SIMD lanes   /   Dash = 20 ms capture", .{
-        snapshot.cpu, snapshot.zig, snapshot.samples, snapshot.lanes,
+    try s.label(36, 74, "note", .start, "Truffe {s}   /   {s}   /   Zig {s}   /   {d} samples   /   {d} SIMD lanes   /   Dash = 20 ms", .{
+        snapshot.version, snapshot.cpu, snapshot.zig, snapshot.samples, snapshot.lanes,
     });
     try s.label(36, 113, "note", .start, "Median wall time (log scale, ms)", .{});
     try s.label(718, 113, "note", .end, "Wall ms", .{});
