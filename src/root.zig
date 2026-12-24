@@ -167,7 +167,7 @@ test {
 
 test "release contract for the CLI, waveform, schema and detection gates" {
     const equal = std.testing.expectEqual;
-    try std.testing.expectEqualStrings("0.1.0", version);
+    try std.testing.expectEqualStrings("1.0.0", version);
     try std.testing.expectEqualStrings("3GPP TS 38.211 / TS 38.213 Release 17 (v17.11.0)", spec_edition);
     const profile = Profile.fr1_15khz_case_a;
     try std.testing.expectEqualDeep(Profile{

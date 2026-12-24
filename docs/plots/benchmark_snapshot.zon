@@ -1,5 +1,5 @@
 .{
-    .version = "0.1.0",
+    .version = "1.0.0",
     .cpu = "Intel Core Ultra 9 288V",
     .target = "x86_64-linux (lunarlake)",
     .zig = "0.17.1",
@@ -11,30 +11,30 @@
     .runs = .{
         .{
             .mode = "safe",
-            .peak_rss_kib = 11696,
+            .peak_rss_kib = 11248,
             .ssb = .{
-                .direct = .{ .wall_ms = 690.291453, .cpu_ms = 684.184281, .wall_iqr_ms = 3.949582, .cpu_iqr_ms = 4.108190 },
-                .scalar = .{ .wall_ms = 18.860946, .cpu_ms = 18.739892, .wall_iqr_ms = 0.191517, .cpu_iqr_ms = 0.165834 },
-                .simd = .{ .wall_ms = 8.959298, .cpu_ms = 8.895454, .wall_iqr_ms = 0.086647, .cpu_iqr_ms = 0.063342 },
+                .direct = .{ .wall_ms = 1101.767310, .cpu_ms = 1097.433573, .wall_iqr_ms = 0.693319, .cpu_iqr_ms = 0.236163 },
+                .scalar = .{ .wall_ms = 29.512876, .cpu_ms = 29.396972, .wall_iqr_ms = 0.045676, .cpu_iqr_ms = 0.038260 },
+                .simd = .{ .wall_ms = 13.471662, .cpu_ms = 13.413342, .wall_iqr_ms = 0.036291, .cpu_iqr_ms = 0.023530 },
             },
             .noise = .{
-                .direct = .{ .wall_ms = 686.439488, .cpu_ms = 681.215401, .wall_iqr_ms = 3.576635, .cpu_iqr_ms = 3.438388 },
-                .scalar = .{ .wall_ms = 19.270701, .cpu_ms = 19.045174, .wall_iqr_ms = 0.557709, .cpu_iqr_ms = 0.575655 },
-                .simd = .{ .wall_ms = 9.118687, .cpu_ms = 9.050894, .wall_iqr_ms = 0.340473, .cpu_iqr_ms = 0.319037 },
+                .direct = .{ .wall_ms = 1100.975413, .cpu_ms = 1097.231439, .wall_iqr_ms = 0.156532, .cpu_iqr_ms = 0.088691 },
+                .scalar = .{ .wall_ms = 29.371750, .cpu_ms = 29.291008, .wall_iqr_ms = 0.029622, .cpu_iqr_ms = 0.031048 },
+                .simd = .{ .wall_ms = 13.397490, .cpu_ms = 13.357594, .wall_iqr_ms = 0.034655, .cpu_iqr_ms = 0.024992 },
             },
         },
         .{
             .mode = "fast",
-            .peak_rss_kib = 8248,
+            .peak_rss_kib = 7964,
             .ssb = .{
-                .direct = .{ .wall_ms = 701.251695, .cpu_ms = 699.047059, .wall_iqr_ms = 2.412776, .cpu_iqr_ms = 2.152045 },
-                .scalar = .{ .wall_ms = 19.368389, .cpu_ms = 19.313494, .wall_iqr_ms = 0.543164, .cpu_iqr_ms = 0.560515 },
-                .simd = .{ .wall_ms = 9.274717, .cpu_ms = 9.253811, .wall_iqr_ms = 0.366147, .cpu_iqr_ms = 0.357816 },
+                .direct = .{ .wall_ms = 1113.909809, .cpu_ms = 1098.037843, .wall_iqr_ms = 0.426578, .cpu_iqr_ms = 0.266861 },
+                .scalar = .{ .wall_ms = 30.775914, .cpu_ms = 30.316935, .wall_iqr_ms = 0.074063, .cpu_iqr_ms = 0.049954 },
+                .simd = .{ .wall_ms = 14.422716, .cpu_ms = 14.196315, .wall_iqr_ms = 0.065471, .cpu_iqr_ms = 0.028416 },
             },
             .noise = .{
-                .direct = .{ .wall_ms = 706.162350, .cpu_ms = 704.043419, .wall_iqr_ms = 3.250010, .cpu_iqr_ms = 3.464045 },
-                .scalar = .{ .wall_ms = 19.498190, .cpu_ms = 19.423007, .wall_iqr_ms = 0.756573, .cpu_iqr_ms = 0.759323 },
-                .simd = .{ .wall_ms = 9.161691, .cpu_ms = 9.127048, .wall_iqr_ms = 0.285555, .cpu_iqr_ms = 0.276625 },
+                .direct = .{ .wall_ms = 1113.580702, .cpu_ms = 1097.986732, .wall_iqr_ms = 0.990235, .cpu_iqr_ms = 0.301313 },
+                .scalar = .{ .wall_ms = 30.667403, .cpu_ms = 30.223355, .wall_iqr_ms = 0.085812, .cpu_iqr_ms = 0.055380 },
+                .simd = .{ .wall_ms = 14.340128, .cpu_ms = 14.142558, .wall_iqr_ms = 0.059838, .cpu_iqr_ms = 0.011758 },
             },
         },
     },

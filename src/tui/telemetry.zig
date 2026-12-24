@@ -102,12 +102,12 @@ pub const Receiver = struct {
         const top = e.best() orelse return e;
         if (top.status == .ambiguous_pss) return e;
         const burst = samples[top.sample_index..];
-        const pss = burst[0..512];
+        const pss = burst[0..nr.nr_sync.fft_size];
         const peak = detector.scoreWindow(&self.templates, pss, top.sample_index) orelse unreachable;
         if (!detector.scoreWindowCoarseGrid(&self.templates, pss, top.n_id_2, &e.grid)) unreachable;
         e.cfo = detector.traceCfoWithProfile(profile, pss, &self.templates, peak);
         if (top.status != .incomplete_window) {
-            const sss = burst[profile.sssUsefulOffsetSamples()..][0..512];
+            const sss = burst[profile.sssUsefulOffsetSamples()..][0..nr.nr_sync.fft_size];
             e.sss = detector.scoreSssSpectrumWithProfile(profile, sss, top.n_id_2, top.cfo_hz, &e.spectrum);
         }
         return e;

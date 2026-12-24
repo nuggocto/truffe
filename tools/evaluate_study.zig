@@ -20,6 +20,7 @@ fn printNoise(w: *Writer, row: studies.Noise) !void {
 }
 
 fn calibrationSssStudy(study: *Study, w: *Writer, first_pss: u64, first_ssb: u64) !void {
+    const profile = study.profile.waveform();
     const n = cfos.len * repeats;
 
     // PSS-only bursts with AWGN exercise the SSS detector on pure noise in the SSS symbol.
@@ -38,8 +39,9 @@ fn calibrationSssStudy(study: *Study, w: *Writer, first_pss: u64, first_ssb: u64
             invented_pci += rep.false_alarms;
             if (t.detection.candidates.len != 1) return error.UnexpectedCandidateCount;
             const c = t.detection.candidates[0];
-            const sss_start = c.sample_index + study.profile.waveform().sssUsefulOffsetSamples();
-            const raw = detector.scoreSssSpectrumWithProfile(study.profile.waveform(), study.samples[sss_start..][0..512], c.n_id_2, c.cfo_hz, null) orelse return error.MissingSss;
+            const sss_start = c.sample_index + profile.sssUsefulOffsetSamples();
+            const window = study.samples[sss_start..][0..nr.nr_sync.fft_size];
+            const raw = detector.scoreSssSpectrumWithProfile(profile, window, c.n_id_2, c.cfo_hz, null) orelse return error.MissingSss;
             pss_only_scores[idx] = raw.best.score;
             pss_only_margins[idx] = raw.best.score / raw.second.score;
             idx += 1;

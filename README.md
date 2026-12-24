@@ -1,24 +1,24 @@
 # Truffe
 
-Truffe 0.1.0 finds 5G NR synchronization signals in recorded I/Q samples.
-It locates the primary signal (PSS), estimates carrier-frequency offset
-(CFO) and uses the secondary signal (SSS) to recover a candidate physical
-cell identity (PCI). Cells can reuse a PCI. It cannot identify an operator.
+Truffe 1.0.0 finds 5G NR cells in recorded I/Q samples and decodes the
+broadcast master information block (MIB). It locates the primary
+synchronization signal (PSS), estimates carrier-frequency offset (CFO)
+and uses the secondary signal (SSS) to recover a candidate physical cell
+identity (PCI). Cells can reuse a PCI, so it cannot identify an operator.
 
 The receiver supports two FR1 profiles from 3GPP TS 38.211 and TS 38.213
 Release 17, v17.11.0. Both expect a centered SS/PBCH block (SSB) and
 normal cyclic prefixes. The receiver searches seven CFOs and refines each
-retained peak. Optional `--equalize` applies PSS-assisted MMSE equalization
-to SSS, and `decode` recovers PBCH DM-RS timing and the Polar-coded MIB
-with CRC-24C. It does no SIB decoding, LDPC coding, or live SDR streaming.
+retained peak. Use `--equalize` to estimate the channel from PSS before
+scoring SSS. The PBCH decoder follows TS 38.212 and checks CRC-24C.
 
 | SSB pattern | Spacing | Sample rate | CFO grid |
 | --- | ---: | ---: | ---: |
 | Case A (default) | 15 kHz | 7.68 MS/s | ±7,500 Hz |
 | Case C | 30 kHz | 15.36 MS/s | ±15,000 Hz |
 
-Use `--profile 30khz` with `generate` or `convert` for Case C.
-`inspect` and `detect` read the profile from `capture.json`.
+Use `--profile 30khz` with `generate`, `capture` or `convert` for Case C.
+`inspect`, `detect` and `decode` read the profile from `capture.json`.
 
 ![PSS peaks at sample 4096. Frequency refinement reaches +3750 Hz and SSS gives PCI 127.](docs/plots/correlation.svg)
 
@@ -56,10 +56,36 @@ the answer. Expect one match, zero timing error and no false alarms.
 )
 ```
 
-Run the seeded studies and the local benchmarks. `plots:check` reruns
-the plotted trials and checks all four SVGs byte for byte. It reads a
-[saved benchmark](docs/plots/benchmark_snapshot.zon) because timings vary
-by machine. Use `zig build plots -Doptimize=safe` to redraw them.
+## Decode a broadcast without an SDR
+
+Generate a Case C block with system frame number (SFN) 642, then run
+the same decoder on a simulated ADC capture. Give each capture its own
+new directory. Both decode reports should show PCI 127, SFN 642 and
+`crc_ok: true`.
+
+```sh
+work=$(mktemp -d)
+bin=./zig-out/bin/truffe
+"$bin" generate "$work/cell" --profile 30khz --kind ssb --sfn 642
+"$bin" decode "$work/cell/capture.json"
+zig build capture -Doptimize=safe -- "$work/rx" --simulate --profile 30khz --sfn 642
+"$bin" decode "$work/rx/capture.json" --equalize
+```
+
+For [receive-only capture](docs/book.md#receive-only-sdr-capture), pipe
+I/Q pairs to `--stdin` and specify the format and sample rate. Truffe
+processes the completed file offline. It cannot transmit or decode SIBs.
+
+For a browser or Bun, `zig build wasm -Doptimize=small` writes
+`zig-out/bin/truffe.wasm`. The [WebAssembly receiver](docs/book.md#webassembly-receiver)
+needs no host imports and accepts up to 16,384 complex samples per call.
+
+## Run the studies and benchmarks
+
+`plots:check` reruns the plotted trials and checks all four SVGs byte for byte.
+Timings vary by machine, so the benchmark plot reads a [saved
+snapshot](docs/plots/benchmark_snapshot.zon). Redraw the plots with
+`zig build plots -Doptimize=safe`.
 
 ```sh
 zig build eval -Doptimize=safe
@@ -101,6 +127,10 @@ matches only. At −8 dB the 5 ms estimate rests on just two captures.
 | Orange n78, Murcia | 25 ms at 122.88 MS/s | PCI 793 | Strongest pair 20 ms apart |
 | Vodafone n78, Murcia | 25 ms at 122.88 MS/s | PCI 690 | Strongest pair 20 ms apart |
 
+The [decoded MIBs](docs/book.md#mibs-from-the-three-recordings) show SFNs
+642 and 644 on Golden Sniffer, 750 and 752 on Orange, and 584 and 586 on
+Vodafone. Each pair advanced by two frames in 20 ms.
+
 The receiver keeps up to eight candidates per search. Consecutive slices
 exposed all 14 occasions in the second file. The [outdoor n78
 measurements](docs/book.md#outdoor-n78-recordings-in-murcia) list every
@@ -110,18 +140,20 @@ checksums, frequency shifts and sample-rate conversion.
 
 ## CPU measurements
 
-Median wall / process CPU time in milliseconds per 20 ms capture on an
+Median wall / process CPU time in milliseconds per 20 ms Case A capture on an
 Intel Core Ultra 9 288V, x86_64 Linux, Zig 0.17.1. The direct search ran
 five timed trials and each FFT search ran 25.
 
 | Mode | Capture | Direct | Scalar FFT | SIMD FFT, 4 lanes |
 | --- | --- | ---: | ---: | ---: |
-| safe | SSB | 690.29 / 684.18 | 18.86 / 18.74 | 8.96 / 8.90 |
-| safe | Noise | 686.44 / 681.22 | 19.27 / 19.05 | 9.12 / 9.05 |
-| fast | SSB | 701.25 / 699.05 | 19.37 / 19.31 | 9.27 / 9.25 |
-| fast | Noise | 706.16 / 704.04 | 19.50 / 19.42 | 9.16 / 9.13 |
+| safe | SSB | 1101.77 / 1097.43 | 29.51 / 29.40 | 13.47 / 13.41 |
+| safe | Noise | 1100.98 / 1097.23 | 29.37 / 29.29 | 13.40 / 13.36 |
+| fast | SSB | 1113.91 / 1098.04 | 30.78 / 30.32 | 14.42 / 14.20 |
+| fast | Noise | 1113.58 / 1097.99 | 30.67 / 30.22 | 14.34 / 14.14 |
 
-Offline throughput on preloaded buffers is not a real-time SDR claim.
+The [Case C benchmark](docs/book.md#case-c-timing-at-30-khz) used twice
+as many samples. Its safe SIMD search took 29.37 ms for a 20 ms SSB
+capture. These timings exclude file I/O and initialization.
 The [profiling notes](docs/book.md#release-profiling) separate I/O, search,
 frequency refinement and SSS scoring.
 

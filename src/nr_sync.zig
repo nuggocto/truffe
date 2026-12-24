@@ -4,7 +4,8 @@ const Complex = nr.Complex;
 const dft = nr.dft;
 const profile = nr.Profile.fr1_15khz_case_a;
 const length = nr.pss_len;
-pub const Symbol = [profile.fft_size]Complex;
+pub const fft_size = profile.fft_size;
+pub const Symbol = [fft_size]Complex;
 pub const Sequence = [length]i8;
 pub const coarse_cfo_grid = profile.coarseCfoGrid();
 
@@ -22,7 +23,7 @@ pub fn derotate(p: nr.Profile, window: *const Symbol, hz: f64, out: *Symbol) voi
 
 pub fn spectrum(p: nr.Profile, window: *const Symbol, hz: f64, bins: *Symbol) void {
     derotate(p, window, hz, bins);
-    nr.fft.Plan(profile.fft_size).transformInPlace(bins, .forward);
+    nr.fft.Plan(fft_size).transformInPlace(bins, .forward);
 }
 
 /// The noise gain of the second difference filter [1, -2, 1] is six.

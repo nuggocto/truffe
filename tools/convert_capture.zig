@@ -97,22 +97,11 @@ const Options = struct {
     }
 };
 
-fn openRegular(dir: Io.Dir, io: Io, path: []const u8) !Io.File {
-    // Check before opening so a named pipe cannot block conversion.
-    const stat = try dir.statFile(io, path, .{ .follow_symlinks = false });
-    if (stat.kind != .file) return error.NotRegularFile;
-
-    const file = try dir.openFile(io, path, .{ .follow_symlinks = false });
-    errdefer file.close(io);
-    if ((try file.stat(io)).kind != .file) return error.NotRegularFile;
-    return file;
-}
-
 fn checkMetadata(dir: Io.Dir, io: Io, arena: std.mem.Allocator, path: []const u8, options: Options) !void {
-    const file = try openRegular(dir, io, path);
+    const file = try truffe.capture_io.openRegular(dir, io, path);
     defer file.close(io);
     const size = try file.length(io);
-    if (size > 64 * 1024) return error.StreamTooLong;
+    if (size > truffe.capture_io.max_json_bytes) return error.StreamTooLong;
     const bytes = try arena.alloc(u8, @intCast(size));
     if (try file.readPositionalAll(io, bytes, 0) != bytes.len) return error.TruncatedMetadata;
 
@@ -153,7 +142,7 @@ fn convert(
     failed_path: ?*[]const u8,
 ) !Capture {
     if (failed_path) |p| p.* = source;
-    const input = try openRegular(dir, io, source);
+    const input = try truffe.capture_io.openRegular(dir, io, source);
     defer input.close(io);
     const length = try options.sliceLength(try input.length(io));
     if (options.meta) |path| {
