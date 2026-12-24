@@ -133,10 +133,27 @@ fn multipath(study: *Study, w: *Writer) !void {
     }
 }
 
+fn compareEqualization(study: *Study, w: *Writer) !void {
+    try w.writeAll("Paired seeds 3000..3006, counts out of 7, baseline vs ma3_mmse\nchannel SNR blind_before blind_after known_before known_after wrong_before wrong_after\n");
+    for (studies.channels) |channel| {
+        for (studies.multipath_snrs) |snr| {
+            study.equalize_sss = false;
+            const before = try studies.multipath(study, channel, snr);
+            study.equalize_sss = true;
+            const after = try studies.multipath(study, channel, snr);
+            try w.print("{s} {?d} {d} {d} {d} {d} {d} {d}\n", .{
+                channel.name, snr, before.recovered, after.recovered, before.known_hits, after.known_hits, before.wrong, after.wrong,
+            });
+        }
+    }
+    try w.flush();
+}
+
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
-    const profile: Profile = if (args.len == 1)
+    const equalize = args.len == 2 and std.mem.eql(u8, args[1], "--equalize");
+    const profile: Profile = if (args.len == 1 or equalize)
         .@"5ms"
     else if (args.len == 3 and std.mem.eql(u8, args[1], "--profile"))
         std.meta.stringToEnum(Profile, args[2]) orelse return error.InvalidProfile
@@ -146,6 +163,7 @@ pub fn main(init: std.process.Init) !void {
     var buffer: [4096]u8 = undefined;
     var file: std.Io.File.Writer = .init(.stdout(), init.io, &buffer);
     const w = &file.interface;
+    if (equalize) return compareEqualization(&study, w);
     try w.print("optimize={s}, {d} samples, PSS {d}/{d}, SSS {d}/{d}\n", .{
         @tagName(builtin.mode), study.samples.len, detector.min_score, detector.min_nid2_margin, detector.min_sss_score, detector.min_sss_margin,
     });
@@ -166,4 +184,19 @@ pub fn main(init: std.process.Init) !void {
     if (profile == .@"5ms") try multipath(&study, w);
     try w.print("fallback_windows={d}\n", .{study.fallback_windows});
     try w.flush();
+}
+
+test "paired multipath trials isolate SSS recovery from blind PSS losses" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var study = try Study.init(arena.allocator(), .@"5ms");
+    for (studies.channels[5..], [_]usize{ 7, 1, 2 }) |channel, baseline| {
+        study.equalize_sss = false;
+        const before = try studies.multipath(&study, channel, 0);
+        study.equalize_sss = true;
+        const after = try studies.multipath(&study, channel, 0);
+        try std.testing.expectEqual(baseline, before.known_hits);
+        try std.testing.expectEqual(7, after.known_hits);
+        try std.testing.expectEqual(0, after.wrong);
+    }
 }

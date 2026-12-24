@@ -9,6 +9,7 @@ pub const fft = @import("fft.zig");
 pub const nr_sync = @import("nr_sync.zig");
 pub const iq = @import("iq.zig");
 pub const capture_io = @import("capture_io.zig");
+pub const pbch = @import("pbch.zig");
 pub const generator = @import("generator.zig");
 pub const pss_detector = @import("pss_detector.zig");
 pub const manifest = @import("manifest.zig");
@@ -157,6 +158,7 @@ test {
     _ = fft;
     _ = nr_sync;
     _ = iq;
+    _ = pbch;
     _ = generator;
     _ = pss_detector;
     _ = manifest;

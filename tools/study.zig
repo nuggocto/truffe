@@ -38,6 +38,7 @@ pub const Study = struct {
     samples: []nr.Complex,
     correlator: *const detector.FftCorrelator,
     workspace: *detector.Workspace,
+    equalize_sss: bool = false,
     fallback_windows: usize = 0,
     candidates: [detector.max_candidates]detector.Candidate = undefined,
 
@@ -57,7 +58,7 @@ pub const Study = struct {
 
     fn run(self: *Study, waveform: gen.Waveform) !detector.SearchResult {
         try gen.generate(waveform, self.samples);
-        const result = detector.searchWithProfile(self.profile.waveform(), self.samples, self.correlator, self.workspace, &self.candidates);
+        const result = detector.searchWithOptions(self.profile.waveform(), self.samples, self.correlator, self.workspace, &self.candidates, .{ .equalize_sss = self.equalize_sss });
         self.fallback_windows += result.fallback_windows;
         return result;
     }
@@ -281,7 +282,11 @@ pub fn multipath(study: *Study, channel: Channel, snr: ?f64) !MultipathRow {
         // Isolate SSS loss even when the blind search never clears the PSS threshold.
         const expected = trial.truth.expected.?;
         const start = expected.sample_index + study.profile.waveform().sssUsefulOffsetSamples();
-        const scores = detector.scoreSssSpectrumWithProfile(study.profile.waveform(), study.samples[start..][0..512], expected.n_id_2, hz, null) orelse return error.MissingSss;
+        const window = study.samples[start..][0..512];
+        const scores = (if (study.equalize_sss)
+            detector.scoreSssEqualized(study.samples[expected.sample_index..][0..512], window, expected.n_id_2, hz, study.profile.waveform())
+        else
+            detector.scoreSssSpectrumWithProfile(study.profile.waveform(), window, expected.n_id_2, hz, null)) orelse return error.MissingSss;
         sss.* = scores.best.score;
         if (scores.accepted() and scores.best.id == expected.n_id_1) known_hits += 1;
         for (trial.detection.candidates) |c| {
