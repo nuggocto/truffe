@@ -60,6 +60,7 @@ export fn truffe_run_synthetic(
     if (sample_count < profile.fft_size or sample_count > max_samples) return 0;
     if (pci >= nr.pci_count and pci != noise_only) return 0;
     if (has_snr > 1 or equalize > 1 or sfn < -1 or sfn > 1023) return 0;
+    if (!std.math.isFinite(cfo_hz) or (has_snr == 1 and !std.math.isFinite(snr_db))) return 0;
 
     const taps: []const nr.generator.Tap = switch (multipath_mode) {
         0 => &.{},
@@ -320,4 +321,6 @@ test "reject invalid lengths, non-finite I/Q, invalid codes and incomplete synth
     try testing.expectEqual(0, truffe_run_synthetic(0, 4096, 36, 0, 0, 0, 0, 0, 2, -1, 0));
     try testing.expectEqual(0, truffe_run_synthetic(0, 4096, 36, 0, std.math.nan(f64), 0, 0, 0, 0, -1, 0));
     try testing.expectEqual(0, truffe_run_synthetic(0, 4096, 36, 0, 0, std.math.inf(f64), 1, 0, 0, -1, 0));
+    try testing.expectEqual(0, truffe_run_synthetic(0, 8192, 4096, noise_only, std.math.nan(f64), 0, 0, 0, 0, -1, 42));
+    try testing.expectEqual(0, truffe_run_synthetic(0, 8192, 4096, noise_only, 0, std.math.inf(f64), 1, 0, 0, -1, 42));
 }
