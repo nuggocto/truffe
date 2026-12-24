@@ -138,13 +138,13 @@ const Report = struct {
         if (top.status == .ambiguous_pss) return;
 
         const burst = capture[top.sample_index..];
-        const pss = burst[0..512];
+        const pss = burst[0..nr.nr_sync.fft_size];
         const peak = detector.scoreWindow(&templates, pss, top.sample_index) orelse return;
         if (!detector.scoreWindowCoarseGrid(&templates, pss, top.n_id_2, &self.coarse_grid)) return;
         self.cfo_trace = detector.traceCfoWithProfile(profile, pss, &templates, peak);
         if (burst.len < profile.sssLookaheadSamples()) return;
 
-        const sss = burst[profile.sssUsefulOffsetSamples()..][0..512];
+        const sss = burst[profile.sssUsefulOffsetSamples()..][0..nr.nr_sync.fft_size];
         var spectrum: [nr.n_id_1_count]f64 = undefined;
         const scores = if (self.equalize)
             detector.scoreSssEqualizedSpectrum(pss, sss, top.n_id_2, top.cfo_hz, profile, &spectrum)
@@ -242,7 +242,7 @@ test "both profiles recover the encoded MIB and report the blind timing and CFO 
 
 test "equalization improves dense6 and dense8 SSS scores without changing PSS evidence" {
     for ([_]u32{ 2, 3 }) |mode| {
-        const plain = try parseReport(truffe_run_synthetic(0, 4096, 512, 127, 0, 0, 0, mode, 0, -1, 42));
+        const plain = try parseReport(truffe_run_synthetic(0, 4096, nr.nr_sync.fft_size, 127, 0, 0, 0, mode, 0, -1, 42));
         defer plain.deinit();
         const equalized = try parseReport(truffe_run_cf32(0, 4096 * 8, 1));
         defer equalized.deinit();
@@ -260,7 +260,8 @@ test "equalization improves dense6 and dense8 SSS scores without changing PSS ev
 }
 
 test "seeded noisy SSB replays byte for byte as cf32, with partial blocks gated by lookahead" {
-    const len = truffe_run_synthetic(0, max_samples, 512, 1007, 0, 20, 1, 1, 1, 1023, 10);
+    const start = nr.nr_sync.fft_size;
+    const len = truffe_run_synthetic(0, max_samples, start, 1007, 0, 20, 1, 1, 1, 1023, 10);
     const parsed = try parseReport(len);
     defer parsed.deinit();
     try testing.expectEqual(1023, parsed.value.mib.?.sfn);
@@ -269,11 +270,11 @@ test "seeded noisy SSB replays byte for byte as cf32, with partial blocks gated 
     try testing.expectEqual(len, truffe_run_cf32(0, cf32_buf.len, 1));
     try testing.expectEqualStrings(expected, truffe_json_ptr()[0..len]);
 
-    const short = try parseReport(truffe_run_cf32(0, (512 + nr.pbch.lookahead - 1) * 8, 1));
+    const short = try parseReport(truffe_run_cf32(0, (start + nr.pbch.lookahead - 1) * nr.iq.pair_bytes, 1));
     defer short.deinit();
     try testing.expectEqual(1007, short.value.candidates[0].pci);
     try testing.expectEqual(null, short.value.mib);
-    const pss = try parseReport(truffe_run_cf32(0, 1024 * 8, 1));
+    const pss = try parseReport(truffe_run_cf32(0, (start + nr.nr_sync.fft_size) * nr.iq.pair_bytes, 1));
     defer pss.deinit();
     try testing.expectEqual(.incomplete_window, pss.value.candidates[0].status);
     try testing.expectEqual(null, pss.value.sss_spectrum);
@@ -289,8 +290,9 @@ test "noise and silence preserve the pre-threshold trace without a candidate or 
     try testing.expectEqual(null, noise.value.sss_spectrum);
     try testing.expectEqual(null, noise.value.mib);
 
-    @memset(truffe_cf32_ptr()[0 .. 512 * 8], 0);
-    const silence = try parseReport(truffe_run_cf32(1, 512 * 8, 0));
+    const symbol_bytes = nr.nr_sync.fft_size * nr.iq.pair_bytes;
+    @memset(truffe_cf32_ptr()[0..symbol_bytes], 0);
+    const silence = try parseReport(truffe_run_cf32(1, symbol_bytes, 0));
     defer silence.deinit();
     try testing.expectEqual(1, silence.value.windows);
     try testing.expectEqual(0, silence.value.max_score);
@@ -298,7 +300,8 @@ test "noise and silence preserve the pre-threshold trace without a candidate or 
 }
 
 test "reject invalid lengths, non-finite I/Q, invalid codes and incomplete synthetic bursts" {
-    for ([_]usize{ 0, 511 * 8, 512 * 8 + 1, cf32_buf.len + 8, std.math.maxInt(usize) }) |len|
+    const symbol_bytes = nr.nr_sync.fft_size * nr.iq.pair_bytes;
+    for ([_]usize{ 0, symbol_bytes - nr.iq.pair_bytes, symbol_bytes + 1, cf32_buf.len + nr.iq.pair_bytes, std.math.maxInt(usize) }) |len|
         try testing.expectEqual(0, truffe_run_cf32(0, len, 0));
     try testing.expectEqual(0, truffe_run_cf32(2, 4096, 0));
     try testing.expectEqual(0, truffe_run_cf32(0, 4096, 2));
@@ -308,7 +311,7 @@ test "reject invalid lengths, non-finite I/Q, invalid codes and incomplete synth
         try testing.expectEqual(0, truffe_run_cf32(0, 4096, 0));
     }
 
-    for ([_]usize{ 511, max_samples + 1 }) |n|
+    for ([_]usize{ nr.nr_sync.fft_size - 1, max_samples + 1 }) |n|
         try testing.expectEqual(0, truffe_run_synthetic(0, n, 0, noise_only, 0, 0, 0, 0, 0, -1, 0));
     for ([_]i32{ -2, 1024 }) |sfn|
         try testing.expectEqual(0, truffe_run_synthetic(0, 4096, 36, 0, 0, 0, 0, 0, 0, sfn, 0));

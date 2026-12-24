@@ -332,7 +332,7 @@ fn candidate(self: *View, area: Window, m: *const Model) void {
     self.pill(win, (win.width - win.gwidth(title)) / 2, y, title, p.peak);
     self.center(win, y + 1, self.fmt("3 × {d} + {d}", .{ c.n_id_1.?, c.n_id_2 }), p.peak);
     self.label(win, 1, y + 3, self.fmt("PSS {d:7}  N_ID_2 {d}", .{ c.sample_index, c.n_id_2 }), p.text);
-    self.label(win, 1, y + 4, self.fmt("SSS {d:7}  N_ID_1 {d}", .{ c.sample_index + nr.Profile.fr1_15khz_case_a.sssUsefulOffsetSamples(), c.n_id_1.? }), p.text);
+    self.label(win, 1, y + 4, self.fmt("SSS {d:7}  N_ID_1 {d}", .{ c.sample_index + m.evidence.profile.sssUsefulOffsetSamples(), c.n_id_1.? }), p.text);
     self.center(win, y + 5, self.fmt("SSS margin {s} ≥ 2×", .{self.margin(c.sss_score.?, c.competing_nid1_score.?)}), p.corr);
 }
 
@@ -445,7 +445,7 @@ test "stronger peak marker wins when two candidates share one scope column" {
     defer t.allocator.destroy(rx);
     const samples = rx.samples[0..153_600];
     @memset(samples, .{});
-    const block_len = 4 * 548;
+    const block_len = nr.ssb_symbol_count * nr.pbch.stride;
     var a: [block_len]nr.Complex = undefined;
     var b: [block_len]nr.Complex = undefined;
     try nr.generator.generate(.{ .ssb = .{ .pss_useful_start = 36, .n_id_2 = 1, .n_id_1 = 42, .gain = .{ .re = 1 } } }, &a);

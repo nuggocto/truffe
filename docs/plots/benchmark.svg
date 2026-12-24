@@ -29,74 +29,74 @@ text { font: 16px "DejaVu Sans", sans-serif; fill: #203344 }
 <text x="36.0" y="182.0" class="head" text-anchor="start">safe</text>
 <text x="36.0" y="208.0" class="note" text-anchor="start">SSB</text>
 <text x="211.0" y="182.0" class="note" text-anchor="end">Direct</text>
-<rect x="225.00" y="168.00" width="374.75" height="16.00" rx="2" fill="#203344"/>
-<text x="718.0" y="182.0" class="num" text-anchor="end">690.29</text>
-<text x="815.0" y="182.0" class="num" text-anchor="end">684.18</text>
+<rect x="225.00" y="168.00" width="401.56" height="16.00" rx="2" fill="#203344"/>
+<text x="718.0" y="182.0" class="num" text-anchor="end">1101.77</text>
+<text x="815.0" y="182.0" class="num" text-anchor="end">1097.43</text>
 <text x="924.0" y="182.0" class="num" text-anchor="end">1.0×</text>
 <text x="211.0" y="216.0" class="note" text-anchor="end">Scalar FFT</text>
-<rect x="225.00" y="202.00" width="168.37" height="16.00" rx="2" fill="#006ba6"/>
-<text x="718.0" y="216.0" class="num" text-anchor="end">18.86</text>
-<text x="815.0" y="216.0" class="num" text-anchor="end">18.74</text>
-<text x="924.0" y="216.0" class="num" text-anchor="end">36.6×</text>
+<rect x="225.00" y="202.00" width="194.04" height="16.00" rx="2" fill="#006ba6"/>
+<text x="718.0" y="216.0" class="num" text-anchor="end">29.51</text>
+<text x="815.0" y="216.0" class="num" text-anchor="end">29.40</text>
+<text x="924.0" y="216.0" class="num" text-anchor="end">37.3×</text>
 <text x="211.0" y="250.0" class="note" text-anchor="end">SIMD FFT</text>
-<rect x="225.00" y="236.00" width="125.70" height="16.00" rx="2" fill="#00765f"/>
-<text x="718.0" y="250.0" class="num" text-anchor="end">8.96</text>
-<text x="815.0" y="250.0" class="num" text-anchor="end">8.90</text>
-<text x="924.0" y="250.0" class="num" text-anchor="end">77.0×</text>
+<rect x="225.00" y="236.00" width="149.08" height="16.00" rx="2" fill="#00765f"/>
+<text x="718.0" y="250.0" class="num" text-anchor="end">13.47</text>
+<text x="815.0" y="250.0" class="num" text-anchor="end">13.41</text>
+<text x="924.0" y="250.0" class="num" text-anchor="end">81.8×</text>
 <text x="36.0" y="310.0" class="head" text-anchor="start">safe</text>
 <text x="36.0" y="336.0" class="note" text-anchor="start">Noise</text>
 <path d="M36.00 280.00L924.00 280.00" stroke="#d8d5cc" stroke-width="1.0"/>
 <text x="211.0" y="310.0" class="note" text-anchor="end">Direct</text>
-<rect x="225.00" y="296.00" width="374.43" height="16.00" rx="2" fill="#203344"/>
-<text x="718.0" y="310.0" class="num" text-anchor="end">686.44</text>
-<text x="815.0" y="310.0" class="num" text-anchor="end">681.22</text>
+<rect x="225.00" y="296.00" width="401.51" height="16.00" rx="2" fill="#203344"/>
+<text x="718.0" y="310.0" class="num" text-anchor="end">1100.98</text>
+<text x="815.0" y="310.0" class="num" text-anchor="end">1097.23</text>
 <text x="924.0" y="310.0" class="num" text-anchor="end">1.0×</text>
 <text x="211.0" y="344.0" class="note" text-anchor="end">Scalar FFT</text>
-<rect x="225.00" y="330.00" width="169.61" height="16.00" rx="2" fill="#006ba6"/>
-<text x="718.0" y="344.0" class="num" text-anchor="end">19.27</text>
-<text x="815.0" y="344.0" class="num" text-anchor="end">19.05</text>
-<text x="924.0" y="344.0" class="num" text-anchor="end">35.6×</text>
+<rect x="225.00" y="330.00" width="193.77" height="16.00" rx="2" fill="#006ba6"/>
+<text x="718.0" y="344.0" class="num" text-anchor="end">29.37</text>
+<text x="815.0" y="344.0" class="num" text-anchor="end">29.29</text>
+<text x="924.0" y="344.0" class="num" text-anchor="end">37.5×</text>
 <text x="211.0" y="378.0" class="note" text-anchor="end">SIMD FFT</text>
-<rect x="225.00" y="364.00" width="126.71" height="16.00" rx="2" fill="#00765f"/>
-<text x="718.0" y="378.0" class="num" text-anchor="end">9.12</text>
-<text x="815.0" y="378.0" class="num" text-anchor="end">9.05</text>
-<text x="924.0" y="378.0" class="num" text-anchor="end">75.3×</text>
+<rect x="225.00" y="364.00" width="148.77" height="16.00" rx="2" fill="#00765f"/>
+<text x="718.0" y="378.0" class="num" text-anchor="end">13.40</text>
+<text x="815.0" y="378.0" class="num" text-anchor="end">13.36</text>
+<text x="924.0" y="378.0" class="num" text-anchor="end">82.2×</text>
 <text x="36.0" y="438.0" class="head" text-anchor="start">fast</text>
 <text x="36.0" y="464.0" class="note" text-anchor="start">SSB</text>
 <path d="M36.00 408.00L924.00 408.00" stroke="#d8d5cc" stroke-width="1.0"/>
 <text x="211.0" y="438.0" class="note" text-anchor="end">Direct</text>
-<rect x="225.00" y="424.00" width="375.66" height="16.00" rx="2" fill="#203344"/>
-<text x="718.0" y="438.0" class="num" text-anchor="end">701.25</text>
-<text x="815.0" y="438.0" class="num" text-anchor="end">699.05</text>
+<rect x="225.00" y="424.00" width="402.18" height="16.00" rx="2" fill="#203344"/>
+<text x="718.0" y="438.0" class="num" text-anchor="end">1113.91</text>
+<text x="815.0" y="438.0" class="num" text-anchor="end">1098.04</text>
 <text x="924.0" y="438.0" class="num" text-anchor="end">1.0×</text>
 <text x="211.0" y="472.0" class="note" text-anchor="end">Scalar FFT</text>
-<rect x="225.00" y="458.00" width="169.90" height="16.00" rx="2" fill="#006ba6"/>
-<text x="718.0" y="472.0" class="num" text-anchor="end">19.37</text>
-<text x="815.0" y="472.0" class="num" text-anchor="end">19.31</text>
+<rect x="225.00" y="458.00" width="196.44" height="16.00" rx="2" fill="#006ba6"/>
+<text x="718.0" y="472.0" class="num" text-anchor="end">30.78</text>
+<text x="815.0" y="472.0" class="num" text-anchor="end">30.32</text>
 <text x="924.0" y="472.0" class="num" text-anchor="end">36.2×</text>
 <text x="211.0" y="506.0" class="note" text-anchor="end">SIMD FFT</text>
-<rect x="225.00" y="492.00" width="127.68" height="16.00" rx="2" fill="#00765f"/>
-<text x="718.0" y="506.0" class="num" text-anchor="end">9.27</text>
-<text x="815.0" y="506.0" class="num" text-anchor="end">9.25</text>
-<text x="924.0" y="506.0" class="num" text-anchor="end">75.6×</text>
+<rect x="225.00" y="492.00" width="152.99" height="16.00" rx="2" fill="#00765f"/>
+<text x="718.0" y="506.0" class="num" text-anchor="end">14.42</text>
+<text x="815.0" y="506.0" class="num" text-anchor="end">14.20</text>
+<text x="924.0" y="506.0" class="num" text-anchor="end">77.2×</text>
 <text x="36.0" y="566.0" class="head" text-anchor="start">fast</text>
 <text x="36.0" y="592.0" class="note" text-anchor="start">Noise</text>
 <path d="M36.00 536.00L924.00 536.00" stroke="#d8d5cc" stroke-width="1.0"/>
 <text x="211.0" y="566.0" class="note" text-anchor="end">Direct</text>
-<rect x="225.00" y="552.00" width="376.06" height="16.00" rx="2" fill="#203344"/>
-<text x="718.0" y="566.0" class="num" text-anchor="end">706.16</text>
-<text x="815.0" y="566.0" class="num" text-anchor="end">704.04</text>
+<rect x="225.00" y="552.00" width="402.17" height="16.00" rx="2" fill="#203344"/>
+<text x="718.0" y="566.0" class="num" text-anchor="end">1113.58</text>
+<text x="815.0" y="566.0" class="num" text-anchor="end">1097.99</text>
 <text x="924.0" y="566.0" class="num" text-anchor="end">1.0×</text>
 <text x="211.0" y="600.0" class="note" text-anchor="end">Scalar FFT</text>
-<rect x="225.00" y="586.00" width="170.28" height="16.00" rx="2" fill="#006ba6"/>
-<text x="718.0" y="600.0" class="num" text-anchor="end">19.50</text>
-<text x="815.0" y="600.0" class="num" text-anchor="end">19.42</text>
-<text x="924.0" y="600.0" class="num" text-anchor="end">36.2×</text>
+<rect x="225.00" y="586.00" width="196.24" height="16.00" rx="2" fill="#006ba6"/>
+<text x="718.0" y="600.0" class="num" text-anchor="end">30.67</text>
+<text x="815.0" y="600.0" class="num" text-anchor="end">30.22</text>
+<text x="924.0" y="600.0" class="num" text-anchor="end">36.3×</text>
 <text x="211.0" y="634.0" class="note" text-anchor="end">SIMD FFT</text>
-<rect x="225.00" y="620.00" width="126.98" height="16.00" rx="2" fill="#00765f"/>
-<text x="718.0" y="634.0" class="num" text-anchor="end">9.16</text>
-<text x="815.0" y="634.0" class="num" text-anchor="end">9.13</text>
-<text x="924.0" y="634.0" class="num" text-anchor="end">77.1×</text>
+<rect x="225.00" y="620.00" width="152.66" height="16.00" rx="2" fill="#00765f"/>
+<text x="718.0" y="634.0" class="num" text-anchor="end">14.34</text>
+<text x="815.0" y="634.0" class="num" text-anchor="end">14.14</text>
+<text x="924.0" y="634.0" class="num" text-anchor="end">77.7×</text>
 <path d="M396.74 155.00L396.74 655.00" stroke="#b44b08" stroke-width="2.5" stroke-dasharray="6 4"/>
 <text x="36.0" y="697.0" class="" text-anchor="start">Offline throughput on preloaded buffers is not a real-time SDR claim.</text>
 </svg>

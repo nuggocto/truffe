@@ -1,6 +1,6 @@
 .{
     .name = .truffe,
-    .version = "0.1.0",
+    .version = "1.0.0",
     .fingerprint = 0xbca7e3112b94885b, // Changing this has security and trust implications.
     .minimum_zig_version = "0.17.1",
 

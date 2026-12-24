@@ -14,11 +14,13 @@ fn now(io: std.Io) i64 {
 
 pub fn run(init: std.process.Init, rx: *Receiver, m: *Model, auto: bool) !void {
     const io = init.io;
+
     var mask = posix.sigemptyset();
     for ([_]posix.SIG{ .WINCH, .INT, .TERM }) |sig| posix.sigaddset(&mask, sig);
     var previous: posix.sigset_t = undefined;
     posix.sigprocmask(posix.SIG.BLOCK, &mask, &previous);
     defer posix.sigprocmask(posix.SIG.SETMASK, &previous, null);
+
     const signals = try posix.signalfd(-1, &mask, linux.SFD.CLOEXEC);
     defer _ = linux.close(signals);
 
@@ -26,9 +28,11 @@ pub fn run(init: std.process.Init, rx: *Receiver, m: *Model, auto: bool) !void {
     defer file.close(io);
     const original = try vaxis.Tty.makeRaw(file.handle);
     defer posix.tcsetattr(file.handle, .FLUSH, original) catch |err| std.log.err("Restoring terminal failed: {t}", .{err});
+
     var buf: [16384]u8 = undefined;
     var tty: vaxis.Tty = .{ .io = io, .fd = file, .termios = original, .tty_writer = file.writerStreaming(io, &buf) };
     const w = tty.writer();
+
     var vx = try vaxis.init(io, init.gpa, init.environ_map, .{});
     defer vx.deinit(init.gpa, w);
     try vx.enterAltScreen(w);
@@ -36,11 +40,13 @@ pub fn run(init: std.process.Init, rx: *Receiver, m: *Model, auto: bool) !void {
 
     var parser: vaxis.Parser = .{};
     defer parser.deinit();
+
     const rgb = vx.caps.rgb or Palette.isTruecolor(init.environ_map.get("COLORTERM"));
     const mono = Palette.noColor(init.environ_map.get("NO_COLOR"));
     var query = auto and !mono;
     if (query) try vx.queryColor(w, .bg);
     const deadline = now(io) + 200;
+
     var fds = [_]posix.pollfd{
         .{ .fd = file.handle, .events = posix.POLL.IN, .revents = 0 },
         .{ .fd = signals, .events = posix.POLL.IN, .revents = 0 },
@@ -49,30 +55,36 @@ pub fn run(init: std.process.Init, rx: *Receiver, m: *Model, auto: bool) !void {
     var used: usize = 0;
     var esc_deadline: ?i64 = null;
     var next = now(io) + 100;
+
     while (true) {
         var view: View = .{ .palette = Palette.init(m.scheme, rgb, mono) };
         if (vx.screen.buf.len != 0) {
             view.draw(vx.window(), m);
             try vx.render(w);
         }
+
         const current = now(io);
         var wake: ?i64 = if (m.motion and !m.paused) next else null;
         if (esc_deadline) |esc| wake = if (wake) |t| @min(t, esc) else esc;
         const delay: i32 = if (wake) |t| @intCast(@max(0, t - current)) else -1;
         _ = try posix.poll(&fds, delay);
+
         if (fds[1].revents != 0) {
             var info: linux.signalfd_siginfo = undefined;
             if (try posix.read(signals, std.mem.asBytes(&info)) != @sizeOf(@TypeOf(info))) return error.ShortSignal;
             if (info.signo != @backingInt(posix.SIG.WINCH)) return;
             try vx.resize(init.gpa, w, try tty.getWinsize());
         }
+
         if (fds[0].revents != 0) {
             if (fds[0].revents & posix.POLL.IN == 0) return;
             const n = try posix.read(file.handle, input[used..]);
             if (n == 0) return;
             used += n;
+
             // Honor Ctrl-C immediately even if an Escape byte arrived just before it.
             if (std.mem.findScalar(u8, input[0..used], 3) != null) return;
+
             var offset: usize = 0;
             while (offset < used) {
                 if (input[offset] == 27 and used - offset == 1) break;
@@ -103,11 +115,13 @@ pub fn run(init: std.process.Init, rx: *Receiver, m: *Model, auto: bool) !void {
                     else => {},
                 }
             }
+
             std.mem.copyForwards(u8, &input, input[offset..used]);
             used -= offset;
             if (used == input.len) used = 0;
             esc_deadline = if (used > 0) (esc_deadline orelse now(io) + 50) else null;
         }
+
         const time = now(io);
         if (esc_deadline) |esc| {
             if (time >= esc) {
@@ -117,6 +131,7 @@ pub fn run(init: std.process.Init, rx: *Receiver, m: *Model, auto: bool) !void {
                 esc_deadline = null;
             }
         }
+
         if (time >= next) {
             m.advance();
             next = time + 100;

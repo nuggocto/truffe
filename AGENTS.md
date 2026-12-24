@@ -1,9 +1,7 @@
 ## Project
 
-- `PROJECT.md` is the specification. Its "Rules the implementation must
-  preserve" are requirements, not suggestions. Read the relevant section
-  before changing behavior.
-- Change `PROJECT.md` only when the user agrees to change the plan.
+- Use `docs/book.md` as the technical reference for behavior, architecture
+  and operating contracts. Read the relevant section before changing behavior.
 
 ## Branches, commits and PRs
 
@@ -12,12 +10,9 @@
 - If no PR is requested, work directly on `shrek`.
 - If a PR is requested, create a task branch from `shrek` and Check that the PR includes no unrelated commits.
 - Do not commit, push, merge a PR unless requested.
-- Never refer to work by its roadmap label in commit messages, PR titles or
-  descriptions, or code comments. The roadmap in `PROJECT.md` labels phases
-  with numbers and planned versions ("Phase 2", "the `0.0.2` work"). Those
-  labels mean nothing to someone reading the history or the code. Describe
-  the change or the missing behavior instead. Release versions are fine in
-  release commits and the changelog.
+- Describe the change or missing behavior directly in commits, PRs and
+  code comments. Omit internal milestone labels. Release versions belong
+  in release commits and the changelog.
 - Use conventional commit messages and PR titles: `fix: summary` or `fix(scope): summary`. Valid types are `feat`, `fix`, `docs`, `chore`, `refactor`, and `test`. Use the affected package or area as the scope when helpful.
 
 ## General Principles

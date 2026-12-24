@@ -65,7 +65,7 @@ pub const Scenario = enum(u8) {
                 b.pss_useful_start = 36;
                 b.impairments.snr_db = null;
                 if (self == .collision) b.n_id_2 = 2;
-                var block: [4 * 548]nr.Complex = undefined;
+                var block: [nr.ssb_symbol_count * nr.pbch.stride]nr.Complex = undefined;
                 try nr.generator.generate(.{ .ssb = b }, &block);
                 for (samples[offset..][0..block.len], block) |*x, y| x.* = x.add(y);
             }

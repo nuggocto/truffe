@@ -74,9 +74,14 @@ pub const Study = struct {
         var prng = std.Random.DefaultPrng.init(seed + 10_000);
         const rng = prng.random();
         const pci = rng.uintLessThan(u16, nr.pci_count);
+        const profile = self.profile.waveform();
+
+        // Reserve the same trailing delay for every channel so paired trials share timing.
+        const last_start = self.samples.len - nr.pbch.lookahead - nr.Profile.fr1_30khz_case_c.cp_len_long_samples;
+
         const burst: gen.Burst = .{
-            .profile = self.profile.waveform(),
-            .pss_useful_start = @intCast(rng.intRangeAtMost(u64, 36, @as(u64, self.samples.len - 2156 - 44))),
+            .profile = profile,
+            .pss_useful_start = @intCast(rng.intRangeAtMost(u64, profile.cp_len_short_samples, last_start)),
             .gain = nr.Complex.expI(rng.float(f64) * 2 * std.math.pi).scale(0.5),
             .n_id_1 = pci / 3,
             .n_id_2 = @intCast(pci % 3),
@@ -253,6 +258,7 @@ pub const MultipathRow = struct {
 };
 
 pub fn multipath(study: *Study, channel: Channel, snr: ?f64) !MultipathRow {
+    const profile = study.profile.waveform();
     const delay = channel.taps[channel.taps.len - 1].delay;
     var below_gate: usize = 0;
     var exact: usize = 0;
@@ -260,31 +266,36 @@ pub fn multipath(study: *Study, channel: Channel, snr: ?f64) !MultipathRow {
     var wrong: usize = 0;
     var earliest: isize = std.math.maxInt(isize);
     var latest: isize = std.math.minInt(isize);
+
     var primary: [cfos.len]f64 = undefined;
     var known: [cfos.len]f64 = undefined;
     var known_hits: usize = 0;
     var secondary: [cfos.len]f64 = undefined;
     var margins: [cfos.len]f64 = undefined;
     var s: usize = 0;
+
     for (study.profile.offsets(), &primary, &known, 0..) |hz, *pss, *sss, idx| {
         const seed: u64 = 3000 + @as(u64, idx);
         const trial = try study.trial(seed, snr, hz, channel.taps);
+
         exact += (try nr.compare.evaluate(trial.truth, trial.detection)).matches;
         const report = try nr.compare.evaluateWithTolerance(trial.truth, trial.detection, delay);
         recovered += report.matches;
         wrong += report.wrong_pci;
         pss.* = trial.max_score;
         if (trial.max_score < detector.min_score) below_gate += 1;
+
         // Isolate SSS loss even when the blind search never clears the PSS threshold.
         const expected = trial.truth.expected.?;
-        const start = expected.sample_index + study.profile.waveform().sssUsefulOffsetSamples();
-        const window = study.samples[start..][0..512];
+        const start = expected.sample_index + profile.sssUsefulOffsetSamples();
+        const window = study.samples[start..][0..nr.nr_sync.fft_size];
         const scores = (if (study.equalize_sss)
-            detector.scoreSssEqualized(study.samples[expected.sample_index..][0..512], window, expected.n_id_2, hz, study.profile.waveform())
+            detector.scoreSssEqualized(study.samples[expected.sample_index..][0..profile.fft_size], window, expected.n_id_2, hz, profile)
         else
-            detector.scoreSssSpectrumWithProfile(study.profile.waveform(), window, expected.n_id_2, hz, null)) orelse return error.MissingSss;
+            detector.scoreSssSpectrumWithProfile(profile, window, expected.n_id_2, hz, null)) orelse return error.MissingSss;
         sss.* = scores.best.score;
         if (scores.accepted() and scores.best.id == expected.n_id_1) known_hits += 1;
+
         for (trial.detection.candidates) |c| {
             const dt = @as(isize, @intCast(c.sample_index)) - @as(isize, @intCast(expected.sample_index));
             if (@abs(dt) > 48) continue;
@@ -297,6 +308,7 @@ pub fn multipath(study: *Study, channel: Channel, snr: ?f64) !MultipathRow {
             }
         }
     }
+
     return .{
         .exact = exact,
         .recovered = recovered,

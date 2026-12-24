@@ -6,6 +6,25 @@ const Allocator = std.mem.Allocator;
 
 pub const max_json_bytes: usize = 64 * 1024;
 
+/// The caller owns the returned file.
+pub fn openRegular(dir: Io.Dir, io: Io, path: []const u8) !Io.File {
+    // Check before opening so a named pipe cannot block the reader.
+    const stat = try dir.statFile(io, path, .{ .follow_symlinks = false });
+    if (stat.kind != .file) return error.NotRegularFile;
+
+    const file = try dir.openFile(io, path, .{ .follow_symlinks = false });
+    errdefer file.close(io);
+    if ((try file.stat(io)).kind != .file) return error.NotRegularFile;
+    return file;
+}
+
+pub fn writeExclusive(dir: Io.Dir, io: Io, sub_path: []const u8, data: []const u8) !void {
+    const file = try dir.createFile(io, sub_path, .{ .exclusive = true });
+    errdefer dir.deleteFile(io, sub_path) catch {};
+    defer file.close(io);
+    try file.writeStreamingAll(io, data);
+}
+
 pub fn readJson(comptime T: type, arena: Allocator, io: Io, path: []const u8) !T {
     const stat = try Io.Dir.cwd().statFile(io, path, .{});
     if (stat.kind != .file) return error.NotRegularFile;
@@ -24,13 +43,8 @@ pub fn openCapture(arena: Allocator, io: Io, path: []const u8) !CaptureFile {
     const dir = try Io.Dir.cwd().openDir(io, Io.Dir.path.dirname(path) orelse ".", .{});
     defer dir.close(io);
 
-    // Reject FIFOs, symlinks and non-regular files before openFile can block.
-    const stat = try dir.statFile(io, capture.iq_file, .{ .follow_symlinks = false });
-    if (stat.kind != .file) return error.NotRegularFile;
-
-    const file = try dir.openFile(io, capture.iq_file, .{ .follow_symlinks = false });
+    const file = try openRegular(dir, io, capture.iq_file);
     errdefer file.close(io);
-    if ((try file.stat(io)).kind != .file) return error.NotRegularFile;
 
     const count = try truffe.iq.sampleCount(try file.length(io));
     if (count != capture.sample_count) return error.SampleCountMismatch;

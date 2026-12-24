@@ -40,6 +40,7 @@ const Options = struct {
 
     fn parse(args: []const []const u8) !Options {
         if (args.len == 0 or args[0].len == 0 or args[0][0] == '-') return error.ExpectedPath;
+
         var mode: ?pipeline.Source = null;
         var profile = nr.Profile.fr1_15khz_case_a;
         var format: ?pipeline.Format = null;
@@ -50,6 +51,7 @@ const Options = struct {
         var limit: ?u64 = null;
         var driver: ?[]const u8 = null;
         var center: ?u64 = null;
+
         var sim: Simulation = .{};
         var sim_flags = false;
 
@@ -69,6 +71,7 @@ const Options = struct {
             i += 1;
             if (i == args.len) return error.MissingArgument;
             const value = args[i];
+
             if (std.mem.eql(u8, key, "--format")) {
                 format = std.meta.stringToEnum(pipeline.Format, value) orelse return error.InvalidFormat;
             } else if (std.mem.eql(u8, key, "--profile")) {
@@ -123,10 +126,12 @@ const Options = struct {
         const hz = rate orelse profile.sample_rate_hz;
         const factor = try pipeline.decimation(profile, hz);
         if (!std.math.isFinite(shift) or @abs(shift) > @as(f64, @floatFromInt(hz)) / 2) return error.InvalidShift;
+
         if (duration != null and limit != null) return error.ConflictingLengths;
         const count = limit orelse @as(u64, duration orelse 25) * (hz / 1000);
         if (count == 0) return error.EmptySlice;
         if (count > nr.iq.max_samples * factor) return error.CaptureTooLarge;
+
         return .{
             .stream = .{
                 .profile = profile,

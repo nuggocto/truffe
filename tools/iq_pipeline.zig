@@ -246,7 +246,7 @@ pub fn writeCapture(
     if (offset == 0) return error.EmptySlice;
 
     const capture = Capture.initForProfile(options.profile, written);
-    try writeExclusiveFile(out, io, "capture.json", try std.json.Stringify.valueAlloc(arena, capture, .{}));
+    try truffe.capture_io.writeExclusive(out, io, "capture.json", try std.json.Stringify.valueAlloc(arena, capture, .{}));
     errdefer out.deleteFile(io, "capture.json") catch {};
     const source = options.rx orelse return .{ .capture = capture, .meta = null };
     const mean = total.scale(1 / @as(f64, @floatFromInt(offset)));
@@ -265,13 +265,6 @@ pub fn writeCapture(
         .dc_offset_re = mean.re,
         .dc_offset_im = mean.im,
     };
-    try writeExclusiveFile(out, io, "rx_meta.json", try std.json.Stringify.valueAlloc(arena, meta, .{}));
+    try truffe.capture_io.writeExclusive(out, io, "rx_meta.json", try std.json.Stringify.valueAlloc(arena, meta, .{}));
     return .{ .capture = capture, .meta = meta };
-}
-
-fn writeExclusiveFile(dir: Io.Dir, io: Io, sub_path: []const u8, data: []const u8) !void {
-    const file = try dir.createFile(io, sub_path, .{ .exclusive = true });
-    errdefer dir.deleteFile(io, sub_path) catch {};
-    defer file.close(io);
-    try file.writeStreamingAll(io, data);
 }

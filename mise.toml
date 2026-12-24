@@ -46,7 +46,7 @@ run = "zig build capture -Doptimize=safe --"
 
 [tasks.ci]
 description = "Run the full CI verification suite locally"
-depends = ["fmt:check", "check", "test", "build:safe", "plots:check"]
+depends = ["fmt:check", "check", "test", "build:safe", "plots:check", "wasm"]
 
 [tasks.fixtures]
 description = "Regenerate independent fixtures"
@@ -63,6 +63,10 @@ run = "zig build eval -Doptimize=safe"
 [tasks."eval:20ms"]
 description = "Measure blind detection on seeded 20 ms captures"
 run = "zig build eval:20ms -Doptimize=safe"
+
+[tasks."eval:30khz"]
+description = "Measure blind detection on seeded 20 ms Case C captures"
+run = "zig build eval:30khz -Doptimize=safe"
 
 [tasks.bench]
 description = "Profile the detector in fast mode"

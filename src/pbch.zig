@@ -5,8 +5,8 @@ const sync = nr.nr_sync;
 const Complex = nr.Complex;
 const polar = @import("pbch_polar.zig");
 
-const fft_size = nr.Profile.fr1_15khz_case_a.fft_size;
-const stride = fft_size + nr.Profile.fr1_15khz_case_a.cp_len_short_samples;
+const fft_size = sync.fft_size;
+pub const stride = fft_size + nr.Profile.fr1_15khz_case_a.cp_len_short_samples;
 pub const lookahead = 3 * stride + fft_size;
 
 pub const LMax = enum(u8) {

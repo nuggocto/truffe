@@ -340,14 +340,17 @@ pub fn scoreWindow(templates: *const PssTemplates, window: *const Symbol, index:
     };
 }
 
+pub fn withinSuppressionRadius(a: usize, b: usize) bool {
+    return @max(a, b) - @min(a, b) < suppression_radius;
+}
+
 fn selectPeaks(comptime T: type, peaks: []T) []const T {
     // A later stronger peak can suppress a middle peak and restore an earlier neighbor.
     std.mem.sortUnstable(T, peaks, {}, T.better);
     var count: usize = 0;
     next: for (peaks) |peak| {
         for (peaks[0..count]) |chosen| {
-            const distance = @max(peak.sample_index, chosen.sample_index) - @min(peak.sample_index, chosen.sample_index);
-            if (distance < suppression_radius) continue :next;
+            if (withinSuppressionRadius(peak.sample_index, chosen.sample_index)) continue :next;
         }
         peaks[count] = peak;
         count += 1;
@@ -472,8 +475,7 @@ fn selectPeaksExact(
 
 fn suppressedBy(chosen: []const Peak, sample_index: usize) bool {
     for (chosen) |peak| {
-        const distance = @max(sample_index, peak.sample_index) - @min(sample_index, peak.sample_index);
-        if (distance < suppression_radius) return true;
+        if (withinSuppressionRadius(sample_index, peak.sample_index)) return true;
     }
     return false;
 }
@@ -646,9 +648,11 @@ pub fn FftCorrelatorWithLanes(comptime lanes: usize) type {
         ) SearchResult {
             const observe = comptime std.meta.hasMethod(@TypeOf(observer), "lap");
             const trace_scores = comptime std.meta.hasMethod(@TypeOf(observer), "score");
+
             const windows = windowCount(samples.len);
             var count: usize = 0;
             var result: SearchResult = .{ .candidates = &.{}, .max_score = 0 };
+
             var offset: usize = 0;
             while (offset < windows) : (offset += fft_valid_step) {
                 const valid: usize = @min(fft_valid_step, windows - offset);
@@ -656,11 +660,14 @@ pub fn FftCorrelatorWithLanes(comptime lanes: usize) type {
                 const block_energy = ws.unpack(block);
                 const finite = std.math.isFinite(block_energy);
                 if (observe) observer.lap(.unpack);
+
                 // Every window in a silent block fails the energy gate.
                 if (block_energy == 0) continue;
+
                 if (finite) {
                     ws.windowEnergies(block);
                     if (observe) observer.lap(.energy);
+
                     Fft.forwardPermuted(&ws.x_block);
                     if (observe) observer.lap(.forward);
                     self.scoreBlock(ws, valid);
@@ -688,6 +695,7 @@ pub fn FftCorrelatorWithLanes(comptime lanes: usize) type {
                         const peak = scoreWindow(self.templates, block[i..][0..size], index) orelse continue;
                         break :blk peak.score;
                     } else ws.block_max_score[i];
+
                     if (trace_scores) observer.score(index, score);
                     result.max_score = @max(result.max_score, score);
                     if (score >= min_score) ws.retain(&count, .{ .sample_index = index, .score = score }, .{
@@ -701,6 +709,7 @@ pub fn FftCorrelatorWithLanes(comptime lanes: usize) type {
             var exact: [max_candidates]Peak = undefined;
             const selected = selectPeaksExact(ws.peaks[0..count], samples, self.templates, &exact);
             if (observe) observer.lap(.select);
+
             result.candidates = buildCandidates(profile, samples, self.templates, selected, out, options);
             return result;
         }

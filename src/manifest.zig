@@ -137,8 +137,7 @@ pub const DetectionReport = struct {
                 return error.InvalidCandidate;
 
             for (self.candidates[i + 1 ..]) |other| {
-                const distance = @max(c.sample_index, other.sample_index) - @min(c.sample_index, other.sample_index);
-                if (distance < detector.suppression_radius) return error.InvalidCandidate;
+                if (detector.withinSuppressionRadius(c.sample_index, other.sample_index)) return error.InvalidCandidate;
             }
 
             const pss_passes_margin = c.score >= detector.min_nid2_margin * c.competing_nid2_score;

@@ -184,8 +184,8 @@ const Bench = struct {
 
     fn measureCandidate(self: *Bench, c: detector.Candidate) !void {
         const profile = self.profile;
-        const pss = self.samples[c.sample_index..][0..512];
-        const sss = self.samples[c.sample_index + profile.sssUsefulOffsetSamples() ..][0..512];
+        const pss = self.samples[c.sample_index..][0..nr.nr_sync.fft_size];
+        const sss = self.samples[c.sample_index + profile.sssUsefulOffsetSamples() ..][0..nr.nr_sync.fft_size];
         const peak = detector.scoreWindow(self.templates, pss, c.sample_index) orelse return error.MissingPss;
         var cfo_stats: Stats = .{};
         var sss_stats: Stats = .{};

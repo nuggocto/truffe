@@ -1,6 +1,6 @@
 # Truffe book
 
-Truffe finds the first useful sample of a 5G NR primary synchronization
+Truffe 1.0.0 finds the first useful sample of a 5G NR primary synchronization
 signal (PSS) in an offline I/Q capture. It uses the secondary synchronization
 signal (SSS) to recover a candidate physical cell identity (PCI) when the
 evidence is strong enough. The receiver searches for carrier-frequency offset
@@ -60,11 +60,10 @@ and [the WebAssembly receiver](decisions/0011-webassembly-receiver-target.md).
 
 ## Toolchain and workflow
 
-Truffe 0.1.0 uses Zig `0.17.1` on x86_64 Linux. The package sets this
-minimum and CI pins the exact compiler. The CLI, tests, study runner and
-plot generator use only the standard library. The tests run offline.
-Both binaries accept `-V` and `--version` and report the package version
-and standards edition.
+CI pins Zig `0.17.1` on x86_64 Linux. The headless tools, tests and
+WebAssembly receiver use only the Zig standard library. Only the optional
+terminal build fetches Vaxis. Both `truffe` and `truffe-tui` accept `-V`
+and `--version` to print the package version and standards edition.
 
 ```sh
 zig fmt --check .          # verify canonical formatting
@@ -101,6 +100,7 @@ mise run fixtures:check    # verify the reference files
 mise run fixtures          # regenerate the reference files
 mise run eval              # measure detection and multipath in safe mode
 mise run eval:20ms         # measure 20 ms detection in safe mode
+mise run eval:30khz        # run the 20 ms Case C study in safe mode
 mise run plots             # redraw the four release plots
 mise run plots:check       # verify the SVGs in safe mode
 mise run bench:safe        # profile with safety checks
@@ -111,34 +111,41 @@ mise run build:fast        # unchecked release build for benchmarks
 mise run run -- --help     # run the truffe CLI with arguments
 mise run convert -- --help # convert an SDR file in safe mode
 mise run capture -- --help # capture a bounded I/Q stream in safe mode
-mise run ci                # run fmt:check, check, test, build:safe and plots:check
+mise run ci                # run fmt:check, check, test, build:safe, plots:check and wasm
 ```
 
-Always report the exact optimize mode alongside any timing or CPU benchmark.
+Use `safe` for safety-checked release builds. The `fast` and `small`
+modes disable runtime safety checks. Record the mode with each timing.
 
 ## WebAssembly receiver
 
 `zig build wasm` writes `zig-out/bin/truffe.wasm` for `wasm32-freestanding`.
 It defaults to `-Doptimize=small` and accepts the usual optimization modes.
-The module imports nothing. Both `check` and `test` compile it. The latter
-also runs the entry point tests natively. The following example uses Bun.
+The 1.0.0 build in `small` mode measured 113,588 bytes (about 111 KiB)
+and had zero host imports. Both `check` and `test` compile the module.
+The tests also run its entry points natively. Try this example with Bun.
 
 ```sh
 bun -e '
 const bytes = await Bun.file("zig-out/bin/truffe.wasm").arrayBuffer()
-const { instance } = await WebAssembly.instantiate(bytes, {})
+const { module, instance } = await WebAssembly.instantiate(bytes, {})
+if (WebAssembly.Module.imports(module).length) throw Error("Unexpected host imports")
 const rx = instance.exports
 rx.truffe_init()
 const n = rx.truffe_run_synthetic(0, 8192, 4096, 127, 3750, 0, 0, 0, 0, 642, 42n)
 if (!n) throw Error("Invalid capture")
 const json = new Uint8Array(rx.memory.buffer, rx.truffe_json_ptr(), n)
 const report = JSON.parse(new TextDecoder().decode(json))
-console.log(report.candidates[0].pci, report.mib.sfn, report.mib.crc_ok)
+console.log(report.version, report.candidates[0].pci, report.mib.sfn, report.mib.crc_ok)
 '
 ```
 
-This prints `127 642 true`. Each instance owns one receiver. Initialization
-is idempotent and runs automatically on first use. Both run functions return
+This prints `1.0.0 127 642 true`. The JSON matched the native Zig entry
+point byte for byte for this example and for Case C with PCI 793,
+−12,500 Hz CFO and SFN 750.
+
+Each instance owns one receiver. The first call initializes it automatically.
+Calling `truffe_init()` again has no effect. Both run functions return
 the UTF-8 byte count or zero on error. Read exactly that many bytes before
 the next run. The 32 KiB JSON buffer has no terminator guarantee.
 
@@ -243,12 +250,13 @@ SSS. Set `--cols` and `--rows` to change the size.
 
 ## Pinned standards and waveform profiles
 
-Truffe targets **3GPP TS 38.211** and **3GPP TS 38.213 Release 17 (v17.11.0)**.
-When an external generator or library disagrees with the 3GPP text, TS 38.211
-and TS 38.213 take precedence.
+Truffe uses 3GPP TS 38.211 and TS 38.213 Release 17 (v17.11.0) for the
+waveform and synchronization procedures. TS 38.212 section 7.1 specifies
+[PBCH coding](#how-pbch-recovers-the-mib). The standards take precedence
+over external reference implementations.
 
-Select the FR1 waveform with `--profile` on `generate` or `convert`.
-Both accept the short spelling or the full name and default to `15khz`.
+Select the FR1 waveform with `--profile` on `generate`, `capture` or `convert`.
+All three accept the short spelling or the full name and default to `15khz`.
 The manifest requires the full name and matching sample rate. The CLI
 and terminal receiver read both from `capture.json`.
 
@@ -464,11 +472,12 @@ The file contains little-endian `f32` pairs in I, Q order. Each pair takes 8
 bytes. The loader caps the file at 16 MiB (2,097,152 complex samples) and
 checks the count before decoding. It rejects partial pairs, non-finite
 components and unsupported rates, formats, profiles or schema versions.
-`inspect` and `detect` need only this manifest and its samples.
-Both decode up to 8,192 pairs per read using a 64 KiB byte buffer.
+`inspect`, `detect` and `decode` need only this manifest and its samples.
+They decode up to 8,192 pairs per read using a 64 KiB byte buffer.
 `inspect` accumulates energy and peak power in sample order and reuses a
-128 KiB decoded buffer. `detect` keeps one contiguous complex `f64` array
-(2,457,600 bytes at 20 ms). Its `PssTemplates`, `FftCorrelator` and `Workspace`
+128 KiB decoded buffer. `detect` and `decode` keep one contiguous complex
+`f64` array (2,457,600 bytes for 20 ms of Case A or 4,915,200 for Case C).
+The receiver's `PssTemplates`, `FftCorrelator` and `Workspace`
 take 221,208, 688,192 and 229,440 bytes respectively on x86_64 Linux,
 independent of capture length.
 
@@ -897,7 +906,7 @@ The [release snapshot](plots/benchmark_snapshot.zon) records both timing
 distributions as medians and interquartile ranges. `zig build plots`
 reads those measurements without timing the local machine.
 
-Truffe 0.1.0 ran with Zig 0.17.1, the native x86_64 Linux target on an Intel
+Truffe 1.0.0 ran with Zig 0.17.1, the native x86_64 Linux target on an Intel
 Core Ultra 9 288V (Lunar Lake), four `f64` lanes and the process arena.
 The build uses Zig's default linking and LTO settings. Reproduce with
 `mise run bench:safe` (`-Doptimize=safe`) and `mise run bench`
@@ -919,18 +928,18 @@ guarantee.
 
 | Mode | Input | Search | Wall ms | CPU ms | Wall IQR ms | CPU IQR ms | MS/s | Offline | vs direct |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| safe | SSB | Direct | 690.291453 | 684.184281 | 3.949582 | 4.108190 | 0.2225 | 0.0290× | 1.00× |
-| safe | SSB | Scalar FFT | 18.860946 | 18.739892 | 0.191517 | 0.165834 | 8.1438 | 1.0604× | 36.60× |
-| safe | SSB | SIMD FFT | 8.959298 | 8.895454 | 0.086647 | 0.063342 | 17.1442 | 2.2323× | 77.05× |
-| safe | Noise | Direct | 686.439488 | 681.215401 | 3.576635 | 3.438388 | 0.2238 | 0.0291× | 1.00× |
-| safe | Noise | Scalar FFT | 19.270701 | 19.045174 | 0.557709 | 0.575655 | 7.9706 | 1.0378× | 35.62× |
-| safe | Noise | SIMD FFT | 9.118687 | 9.050894 | 0.340473 | 0.319037 | 16.8445 | 2.1933× | 75.28× |
-| fast | SSB | Direct | 701.251695 | 699.047059 | 2.412776 | 2.152045 | 0.2190 | 0.0285× | 1.00× |
-| fast | SSB | Scalar FFT | 19.368389 | 19.313494 | 0.543164 | 0.560515 | 7.9304 | 1.0326× | 36.21× |
-| fast | SSB | SIMD FFT | 9.274717 | 9.253811 | 0.366147 | 0.357816 | 16.5612 | 2.1564× | 75.61× |
-| fast | Noise | Direct | 706.162350 | 704.043419 | 3.250010 | 3.464045 | 0.2175 | 0.0283× | 1.00× |
-| fast | Noise | Scalar FFT | 19.498190 | 19.423007 | 0.756573 | 0.759323 | 7.8777 | 1.0257× | 36.22× |
-| fast | Noise | SIMD FFT | 9.161691 | 9.127048 | 0.285555 | 0.276625 | 16.7655 | 2.1830× | 77.08× |
+| safe | SSB | Direct | 1101.767310 | 1097.433573 | 0.693319 | 0.236163 | 0.1394 | 0.0182× | 1.00× |
+| safe | SSB | Scalar FFT | 29.512876 | 29.396972 | 0.045676 | 0.038260 | 5.2045 | 0.6777× | 37.33× |
+| safe | SSB | SIMD FFT | 13.471662 | 13.413342 | 0.036291 | 0.023530 | 11.4017 | 1.4846× | 81.78× |
+| safe | Noise | Direct | 1100.975413 | 1097.231439 | 0.156532 | 0.088691 | 0.1395 | 0.0182× | 1.00× |
+| safe | Noise | Scalar FFT | 29.371750 | 29.291008 | 0.029622 | 0.031048 | 5.2295 | 0.6809× | 37.48× |
+| safe | Noise | SIMD FFT | 13.397490 | 13.357594 | 0.034655 | 0.024992 | 11.4648 | 1.4928× | 82.18× |
+| fast | SSB | Direct | 1113.909809 | 1098.037843 | 0.426578 | 0.266861 | 0.1379 | 0.0180× | 1.00× |
+| fast | SSB | Scalar FFT | 30.775914 | 30.316935 | 0.074063 | 0.049954 | 4.9909 | 0.6499× | 36.19× |
+| fast | SSB | SIMD FFT | 14.422716 | 14.196315 | 0.065471 | 0.028416 | 10.6499 | 1.3867× | 77.23× |
+| fast | Noise | Direct | 1113.580702 | 1097.986732 | 0.990235 | 0.301313 | 0.1379 | 0.0180× | 1.00× |
+| fast | Noise | Scalar FFT | 30.667403 | 30.223355 | 0.085812 | 0.055380 | 5.0086 | 0.6522× | 36.31× |
+| fast | Noise | SIMD FFT | 14.340128 | 14.142558 | 0.059838 | 0.011758 | 10.7112 | 1.3947× | 77.65× |
 
 Each stage cell gives wall / CPU milliseconds per capture unless marked
 per peak. The search processes 100 blocks. Stage timings come from a
@@ -941,19 +950,19 @@ are per peak, measured in batches of 1,000. Noise produced no candidates.
 
 | Operation | safe SSB | safe noise | fast SSB | fast noise |
 | --- | ---: | ---: | ---: | ---: |
-| Cached read + decode | 0.109283 / 0.108367 | 0.100670 / 0.100691 | 0.108250 / 0.107990 | 0.101512 / 0.100582 |
-| Unpack + block energy | 0.204848 / 0.204004 | 0.218113 / 0.215948 | 0.215030 / 0.213798 | 0.212055 / 0.211028 |
-| Window energy | 0.190379 / 0.189868 | 0.193400 / 0.193018 | 0.187814 / 0.186888 | 0.185154 / 0.184598 |
-| Forward FFTs | 0.250742 / 0.250749 | 0.254185 / 0.254428 | 0.263912 / 0.262683 | 0.258602 / 0.257632 |
-| Products, inverse FFTs and max scan for all 21 hypotheses | 8.314225 / 8.265011 | 8.451376 / 8.410906 | 8.626334 / 8.592925 | 8.501466 / 8.485894 |
-| Suppression and direct rescore | 0.004900 / 0.004898 | 0.000330 / 0.000315 | 0.006505 / 0.006331 | 0.000235 / 0.000328 |
-| Two-pass fine CFO per peak | 0.002767 / 0.002734 | - | 0.002762 / 0.002751 | - |
-| SSS extraction and 336 scores per peak | 0.042543 / 0.042281 | - | 0.042642 / 0.042535 | - |
+| Cached read + decode | 0.399704 / 0.394328 | 0.171797 / 0.171059 | 0.447034 / 0.436494 | 0.164616 / 0.161463 |
+| Unpack + block energy | 0.280082 / 0.278393 | 0.296166 / 0.289097 | 0.304242 / 0.299640 | 0.287336 / 0.282749 |
+| Window energy | 0.313096 / 0.312158 | 0.314323 / 0.313512 | 0.298972 / 0.297994 | 0.299682 / 0.298866 |
+| Forward FFTs | 0.413596 / 0.413431 | 0.415152 / 0.414496 | 0.415286 / 0.415898 | 0.419540 / 0.416694 |
+| Products, inverse FFTs and max scan for all 21 hypotheses | 12.506789 / 12.466659 | 12.525368 / 12.490812 | 13.431101 / 13.239583 | 13.482391 / 13.312918 |
+| Suppression and direct rescore | 0.010591 / 0.010614 | 0.000706 / 0.000732 | 0.013663 / 0.013021 | 0.000394 / 0.000442 |
+| Two-pass fine CFO per peak | 0.004464 / 0.004444 | - | 0.004491 / 0.004432 | - |
+| SSS extraction and 336 scores per peak | 0.068168 / 0.067936 | - | 0.068672 / 0.067743 | - |
 
-One cold template and spectrum initialization took 0.245508 / 0.244602 ms
-in `safe` and 0.726819 / 0.720927 ms in `fast`. Pre-rotation leaves 0 ms
+One cold template and spectrum initialization took 0.654489 / 0.651881 ms
+in `safe` and 1.060014 / 1.048564 ms in `fast`. Pre-rotation leaves 0 ms
 of coarse CFO mixing during search. Linux peak RSS for the whole profiler
-was 11,696 KiB in `safe` and 8,248 KiB in `fast`. The process also keeps
+was 11,248 KiB in `safe` and 7,964 KiB in `fast`. The process also keeps
 the direct scratch array, both FFT banks and the encoded capture.
 
 ### Case C timing at 30 kHz
@@ -967,16 +976,16 @@ The table reports medians and wall-time interquartile ranges in ms.
 
 | Input | Search | Wall | CPU | Wall IQR | MS/s |
 | --- | --- | ---: | ---: | ---: | ---: |
-| SSB | Direct | 2204.930269 | 2199.091534 | 0.393021 | 0.1393 |
-| SSB | Scalar FFT | 59.195940 | 59.033778 | 0.075231 | 5.1895 |
-| SSB | SIMD FFT | 26.805559 | 26.730338 | 0.031675 | 11.4603 |
-| Noise | Direct | 2204.957421 | 2199.390251 | 0.091647 | 0.1393 |
-| Noise | Scalar FFT | 59.120053 | 58.952465 | 0.063437 | 5.1962 |
-| Noise | SIMD FFT | 26.706115 | 26.638811 | 0.039267 | 11.5030 |
+| SSB | Direct | 2205.233727 | 2197.462335 | 0.046283 | 0.1393 |
+| SSB | Scalar FFT | 61.622733 | 61.382514 | 0.055997 | 4.9852 |
+| SSB | SIMD FFT | 29.372438 | 29.243722 | 0.043771 | 10.4588 |
+| Noise | Direct | 2206.172432 | 2197.625541 | 1.017956 | 0.1392 |
+| Noise | Scalar FFT | 61.487978 | 61.254923 | 0.065926 | 4.9961 |
+| Noise | SIMD FFT | 29.195585 | 29.071867 | 0.065410 | 10.5221 |
 
 Both FFT paths matched the direct oracle with zero fallback windows.
-SIMD processed 0.7461× real time for the SSB and 0.7489× for noise.
-Peak RSS was 20,588 KiB for the whole benchmark.
+SIMD processed 0.6809× real time for the SSB and 0.6850× for noise.
+Peak RSS was 21,464 KiB for the whole benchmark.
 
 ## Independent fixtures
 
@@ -1569,7 +1578,7 @@ checks below are manual regression checks.
 | `src/manifest.zig`, `src/compare.zig` | Schemas, validation, report formatting and truth evaluation |
 | `src/main.zig` | CLI parsing, file I/O and allocations from the command's arena |
 | `src/wasm.zig` | Freestanding receiver, bounded I/Q input and JSON diagnostics |
-| `src/capture_io.zig` | Shared manifest and I/Q loading with file and size checks |
+| `src/capture_io.zig` | Manifest and I/Q loading, regular-file checks and exclusive metadata writes |
 | `src/tui/main.zig`, `src/tui/terminal.zig` | Demo options, output selection and Linux terminal lifetime |
 | `src/tui/scenarios.zig`, `src/tui/telemetry.zig` | Seeded captures, observed search, diagnostics and truth comparison |
 | `src/tui/model.zig`, `src/tui/view.zig` | Playback, controls, text reports and responsive charts |

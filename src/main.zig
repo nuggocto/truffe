@@ -101,9 +101,11 @@ const Options = struct {
     fn parse(args: []const []const u8, command: Command) !Options {
         var options: Options = .{};
         var i: usize = 0;
+
         while (i < args.len) {
             const key = args[i];
             i += 1;
+
             if ((command == .detect or command == .decode) and eql(u8, key, "--equalize")) {
                 options.equalize = true;
                 continue;
@@ -112,6 +114,7 @@ const Options = struct {
             if (i == args.len) return error.MissingOptionValue;
             const value = args[i];
             i += 1;
+
             if (command == .help or command == .version) {
                 return error.UnknownOption;
             } else if (eql(u8, key, "--format")) {
@@ -179,6 +182,7 @@ const Options = struct {
         if (options.sfn != null and kind != .ssb) return error.UnexpectedMib;
         if (options.sfn == null and (options.ssb_index != null or options.half_frame != null or options.k_ssb != null))
             return error.MissingSfn;
+
         const has_sss = kind == .pss_sss or kind == .ssb;
         const has_pss = kind == .pss or has_sss;
         if (!has_sss and options.n_id_1 != null) return error.UnexpectedSssOption;
@@ -186,10 +190,12 @@ const Options = struct {
             options.gain_re != null or options.gain_im != null or options.cfo_hz != null or
             options.snr_db != null or options.tap_count != 0))
             return error.UnexpectedPssOption;
+
         if (kind != .noise and options.noise_rms != null) return error.UnexpectedNoiseRms;
         if (kind != .noise and options.snr_db == null and options.seed != null) return error.UnexpectedSeed;
         if (!has_pss and kind != .impulse and options.start != null) return error.UnexpectedStart;
         if (kind != .tone and options.tone_bin != null) return error.UnexpectedToneBin;
+
         return options;
     }
 
@@ -281,29 +287,36 @@ fn run(arena: Allocator, io: Io, stdout: *Io.Writer, command: Command, paths: []
         .inspect => try manifest.writeReport(stdout, options.format, try inspect(arena, io, paths[0])),
         .detect, .decode => {
             const capture = try truffe.capture_io.loadCapture(arena, io, paths[0]);
+
             const templates = try arena.create(truffe.nr_sync.PssTemplates);
             templates.init();
             const correlator = try arena.create(detector.FftCorrelator);
             correlator.init(templates);
             const workspace = try arena.create(detector.Workspace);
+
             var out: [detector.max_candidates]detector.Candidate = undefined;
             const search = detector.searchWithOptions(capture.profile, capture.samples, correlator, workspace, &out, .{
                 .equalize_sss = options.equalize,
             });
+
             if (command == .decode) {
                 const l_max = options.l_max orelse truffe.pbch.LMax.forProfile(capture.profile);
                 var rows: [detector.max_candidates]manifest.DecodeRow = undefined;
                 var count: usize = 0;
+
                 for (search.candidates) |candidate| {
                     if (candidate.status != .candidate_pci) continue;
                     const burst = capture.samples[candidate.sample_index..];
                     if (burst.len < truffe.pbch.lookahead) continue;
+
                     const result = try truffe.pbch.decodeSsb(burst, candidate.pci.?, candidate.cfo_hz, capture.profile, l_max);
                     rows[count] = manifest.DecodeRow.init(candidate, result);
                     count += 1;
                 }
+
                 return manifest.writeReport(stdout, options.format, manifest.DecodeReport{ .candidates = rows[0..count] });
             }
+
             const report: manifest.DetectionReport = .{
                 .schema_version = manifest.schema_version,
                 .sample_count = capture.samples.len,
@@ -372,6 +385,7 @@ pub fn main(init: std.process.Init) !u8 {
 test "Command.parse recognizes CLI commands and flags" {
     try std.testing.expectEqual(@as(?Command, .generate), Command.parse("generate"));
     try std.testing.expectEqual(@as(?Command, .detect), Command.parse("detect"));
+    try std.testing.expectEqual(@as(?Command, .decode), Command.parse("decode"));
     try std.testing.expectEqual(@as(?Command, .inspect), Command.parse("inspect"));
     try std.testing.expectEqual(@as(?Command, .compare), Command.parse("compare"));
     try std.testing.expectEqual(@as(?Command, .help), Command.parse("--help"));
