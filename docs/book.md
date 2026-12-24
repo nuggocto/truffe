@@ -54,8 +54,9 @@ The design records explain [global peak selection](decisions/0001-global-peak-se
 [the optional terminal](decisions/0006-optional-vaxis-tui.md),
 [release evidence](decisions/0007-reproducible-release-evidence.md),
 [shared PSS templates](decisions/0008-second-profile-30khz-case-c.md),
-[SSS equalization and PBCH](decisions/0009-multipath-equalization-and-pbch-mib.md)
-and [receive-only capture](decisions/0010-receive-only-sdr-capture.md).
+[SSS equalization and PBCH](decisions/0009-multipath-equalization-and-pbch-mib.md),
+[receive-only capture](decisions/0010-receive-only-sdr-capture.md)
+and [the WebAssembly receiver](decisions/0011-webassembly-receiver-target.md).
 
 ## Toolchain and workflow
 
@@ -67,8 +68,9 @@ and standards edition.
 
 ```sh
 zig fmt --check .          # verify canonical formatting
-zig build check            # compile the CLI, tools and tests
+zig build check            # compile the CLI, WebAssembly receiver, tools and tests
 zig build test             # run unit tests, fixture checks and CLI tests
+zig build wasm             # install zig-out/bin/truffe.wasm in small mode
 zig build fixtures:check   # check stored fixture bytes without writing
 zig build fixtures         # regenerate reference vectors and captures
 zig build eval -Doptimize=safe  # run the seeded 5 ms study
@@ -94,6 +96,7 @@ mise run fmt               # format Zig source files
 mise run fmt:check         # check formatting
 mise run check             # compile check
 mise run test              # run the same test suite
+mise run wasm              # build the WebAssembly receiver in small mode
 mise run fixtures:check    # verify the reference files
 mise run fixtures          # regenerate the reference files
 mise run eval              # measure detection and multipath in safe mode
@@ -112,6 +115,68 @@ mise run ci                # run fmt:check, check, test, build:safe and plots:ch
 ```
 
 Always report the exact optimize mode alongside any timing or CPU benchmark.
+
+## WebAssembly receiver
+
+`zig build wasm` writes `zig-out/bin/truffe.wasm` for `wasm32-freestanding`.
+It defaults to `-Doptimize=small` and accepts the usual optimization modes.
+The module imports nothing. Both `check` and `test` compile it. The latter
+also runs the entry point tests natively. The following example uses Bun.
+
+```sh
+bun -e '
+const bytes = await Bun.file("zig-out/bin/truffe.wasm").arrayBuffer()
+const { instance } = await WebAssembly.instantiate(bytes, {})
+const rx = instance.exports
+rx.truffe_init()
+const n = rx.truffe_run_synthetic(0, 8192, 4096, 127, 3750, 0, 0, 0, 0, 642, 42n)
+if (!n) throw Error("Invalid capture")
+const json = new Uint8Array(rx.memory.buffer, rx.truffe_json_ptr(), n)
+const report = JSON.parse(new TextDecoder().decode(json))
+console.log(report.candidates[0].pci, report.mib.sfn, report.mib.crc_ok)
+'
+```
+
+This prints `127 642 true`. Each instance owns one receiver. Initialization
+is idempotent and runs automatically on first use. Both run functions return
+the UTF-8 byte count or zero on error. Read exactly that many bytes before
+the next run. The 32 KiB JSON buffer has no terminator guarantee.
+
+The synthetic arguments follow this order.
+
+| Argument | Meaning |
+| --- | --- |
+| `profile_code` | 0 for 15 kHz Case A, 1 for 30 kHz Case C |
+| `sample_count` | 512 through `truffe_max_samples()` (16,384) |
+| `start_index` | Useful PSS start. Allow 36 samples before it and 2,156 starting there |
+| `pci` | 0 through 1007, or `0xffffffff` for seeded unit-RMS noise alone |
+| `cfo_hz` | Frequency offset in Hz |
+| `snr_db`, `has_snr` | Set the flag to 1 to add noise at this SNR, 0 to omit it |
+| `multipath_mode` | 0 flat, 1 mild, 2 dense6, 3 dense8 using the [study taps](#multipath-and-unequalized-sss) |
+| `equalize` | 1 for PSS-assisted SSS equalization, 0 for the baseline |
+| `sfn` | 0 through 1023 for a MIB, −1 for the all-zero coded stream |
+| `seed` | Unsigned 64-bit integer, a BigInt in JavaScript |
+
+The burst uses the CLI gain of 0.5 + 0.25j. The MIB uses SSB index and
+half-frame zero, with `cell_barred` set to 1. At 15 and 30 kHz respectively,
+`k_ssb` is 10 or 22 and `pdcch_config_sib1` is 16 or 164. The common
+spacing bit matches the profile code.
+
+For captured I/Q, check the size before copying into linear memory.
+Write 512 to 16,384 complete little-endian float32 I/Q pairs at
+`truffe_cf32_ptr()`, then call `truffe_run_cf32(profile_code, byte_len, equalize)`.
+Non-finite samples and partial pairs fail. A synthetic run leaves the same
+bytes in this buffer, so a second call can change equalization on identical I/Q.
+
+`duration_ms` measures capture length. The 128 trace buckets retain each
+maximum PSS score and its sample index. Empty buckets contain zeros.
+`coarse_grid` gives seven scores in ascending CFO order for the top peak.
+With no unambiguous PSS it contains zeros and `cfo_trace` is null.
+`sss_spectrum` holds 336 scores in N_ID_1 order when SSS can be scored.
+`mib` uses the CLI decode row for the strongest complete PCI candidate.
+Check `crc_ok` before using its fields. Without a complete candidate the
+row is null. A valid noise-only run still returns JSON with a measured
+`max_score` and may have an empty `candidates` array.
 
 ## Explore the receiver with Rabasse
 
@@ -1503,6 +1568,7 @@ checks below are manual regression checks.
 | `src/pbch.zig`, `src/pbch_polar.zig` | MIB packing, DM-RS, QPSK, rate matching, Polar coding and CRC-24C |
 | `src/manifest.zig`, `src/compare.zig` | Schemas, validation, report formatting and truth evaluation |
 | `src/main.zig` | CLI parsing, file I/O and allocations from the command's arena |
+| `src/wasm.zig` | Freestanding receiver, bounded I/Q input and JSON diagnostics |
 | `src/capture_io.zig` | Shared manifest and I/Q loading with file and size checks |
 | `src/tui/main.zig`, `src/tui/terminal.zig` | Demo options, output selection and Linux terminal lifetime |
 | `src/tui/scenarios.zig`, `src/tui/telemetry.zig` | Seeded captures, observed search, diagnostics and truth comparison |
