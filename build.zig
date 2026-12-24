@@ -48,6 +48,10 @@ pub fn build(b: *std.Build) void {
     check_step.dependOn(&mod_tests.step);
     check_step.dependOn(&exe_tests.step);
 
+    const sampler = b.createModule(.{
+        .root_source_file = b.path("tools/sample_ssb.zig"),
+        .imports = &.{.{ .name = "truffe", .module = truffe_mod }},
+    });
     const convert_mod = b.createModule(.{
         .root_source_file = b.path("tools/convert_capture.zig"),
         .target = target,
@@ -56,7 +60,10 @@ pub fn build(b: *std.Build) void {
     });
     convert_mod.addAnonymousImport("sdr", .{
         .root_source_file = b.path("tests/sdr.zig"),
-        .imports = &.{.{ .name = "truffe", .module = truffe_mod }},
+        .imports = &.{
+            .{ .name = "truffe", .module = truffe_mod },
+            .{ .name = "sample_ssb", .module = sampler },
+        },
     });
     const converter = b.addExecutable(.{ .name = "convert_capture", .root_module = convert_mod });
     check_step.dependOn(&converter.step);
@@ -71,8 +78,24 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .imports = &.{.{ .name = "truffe", .module = truffe_mod }},
     }) });
+    real_world_tests.root_module.addImport("sample_ssb", sampler);
     check_step.dependOn(&convert_tests.step);
     check_step.dependOn(&real_world_tests.step);
+
+    const capture_mod = b.createModule(.{
+        .root_source_file = b.path("tools/capture_sdr.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "truffe", .module = truffe_mod }},
+    });
+    const capture_exe = b.addExecutable(.{ .name = "capture_sdr", .root_module = capture_mod });
+    const capture_tests = b.addTest(.{ .root_module = capture_mod });
+    check_step.dependOn(&capture_exe.step);
+    check_step.dependOn(&capture_tests.step);
+    const capture = b.addRunArtifact(capture_exe);
+    capture.stdio = .inherit;
+    capture.addPassthruArgs();
+    b.step("capture", "Capture receive-only I/Q from stdin or a seeded simulator").dependOn(&capture.step);
 
     const study = b.addExecutable(.{
         .name = "evaluate_study",
@@ -136,6 +159,8 @@ pub fn build(b: *std.Build) void {
 
     const cli_options = b.addOptions();
     cli_options.addOptionPath("truffe_exe", exe.getEmittedBin());
+    cli_options.addOptionPath("capture_exe", capture_exe.getEmittedBin());
+    cli_options.addOptionPath("convert_exe", converter.getEmittedBin());
     cli_options.addOptionPathDirectory("fixtures_dir", b.path("fixtures"));
     const cli_mod = b.createModule(.{
         .root_source_file = b.path("tests/cli_test.zig"),
@@ -160,6 +185,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(study_tests).step);
     test_step.dependOn(&run_exe_tests.step);
     test_step.dependOn(&b.addRunArtifact(convert_tests).step);
+    test_step.dependOn(&b.addRunArtifact(capture_tests).step);
     test_step.dependOn(&b.addRunArtifact(real_world_tests).step);
 
     const plots_mod = b.createModule(.{

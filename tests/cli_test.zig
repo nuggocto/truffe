@@ -21,16 +21,20 @@ const Cli = struct {
     }
 
     fn run(self: *Cli, args: Args, exit: u8) ![]const u8 {
+        return self.runTool(paths.truffe_exe, args, exit);
+    }
+
+    fn runTool(self: *Cli, exe: []const u8, args: Args, exit: u8) ![]const u8 {
         const arena = self.memory.allocator();
         const argv = try arena.alloc([]const u8, args.len + 1);
-        argv[0] = try std.Io.Dir.cwd().realPathFileAlloc(io, paths.truffe_exe, arena);
+        argv[0] = try std.Io.Dir.cwd().realPathFileAlloc(io, exe, arena);
         @memcpy(argv[1..], args);
         const result = try std.process.run(arena, io, .{
             .argv = argv,
             .cwd = .{ .dir = self.tmp.dir },
             .timeout = .{ .duration = .{ .clock = .awake, .raw = .fromSeconds(5) } },
         });
-        errdefer std.debug.print("truffe {s}\n{s}\n", .{ std.mem.join(arena, " ", args) catch args[0], result.stderr });
+        errdefer std.debug.print("{s} {s}\n{s}\n", .{ exe, std.mem.join(arena, " ", args) catch args[0], result.stderr });
         try testing.expectEqual(std.process.Child.Term{ .exited = exit }, result.term);
         try testing.expectEqualStrings("", if (exit == 0) result.stderr else result.stdout);
         return if (exit == 0) result.stdout else result.stderr;
@@ -639,4 +643,85 @@ test "decode skips short blocks and withholds MIB fields on failure" {
     _ = try cli.run(&.{ "generate", "bad", "--kind", "ssb", "--sfn", "1024" }, 2);
     _ = try cli.run(&.{ "generate", "bad", "--kind", "pss", "--sfn", "10" }, 2);
     _ = try cli.run(&.{ "generate", "bad", "--kind", "ssb", "--k-ssb", "2" }, 2);
+}
+
+test "quantized ADC streams recover the MIB after mixing and decimation" {
+    const Case = struct { args: Args, pci: u16, sfn: u10, count: usize };
+    for ([_]Case{
+        .{
+            .args = &.{
+                "rx",          "--simulate", "--format", "cs8",   "--rate-hz", "15360000",
+                "--shift-hz",  "-1920000",   "--dc-re",  "0.25",  "--dc-im",   "-0.1",
+                "--dc-remove", "--pci",      "127",      "--sfn", "642",       "--duration-ms",
+                "5",
+            },
+            .pci = 127,
+            .sfn = 642,
+            .count = 38400,
+        },
+        .{
+            .args = &.{
+                "rx",        "--simulate", "--profile",     "30khz", "--format", "ci16_le",
+                "--rate-hz", "30720000",   "--cfo-hz",      "7500",  "--pci",    "793",
+                "--sfn",     "888",        "--duration-ms", "1",
+            },
+            .pci = 793,
+            .sfn = 888,
+            .count = 15360,
+        },
+        .{
+            .args = &.{
+                "rx",            "--simulate", "--format", "cu8",  "--rate-hz", "23040000",
+                "--shift-hz",    "7050000",    "--pci",    "1007", "--sfn",     "1023",
+                "--duration-ms", "1",
+            },
+            .pci = 1007,
+            .sfn = 1023,
+            .count = 7680,
+        },
+    }) |case| {
+        var cli: Cli = .{ .tmp = testing.tmpDir(.{}) };
+        defer cli.deinit();
+        const summary = try cli.runTool(paths.capture_exe, case.args, 0);
+        try testing.expectEqualStrings(try cli.read("rx/rx_meta.json"), std.mem.trimEnd(u8, summary, "\n"));
+        const path = "rx/capture.json";
+        const inspection = try cli.report(manifest.Inspection, &.{ "inspect", path });
+        try testing.expectEqual(case.count, inspection.sample_count);
+        const decoded = try cli.report(manifest.DecodeReport, &.{ "decode", path });
+        try testing.expectEqual(1, decoded.candidates.len);
+        const row = decoded.candidates[0];
+        try testing.expect(row.crc_ok);
+        try testing.expectEqual(case.pci, row.pci);
+        try testing.expectEqual(case.sfn, row.sfn.?);
+        try testing.expectEqual(4096, row.sample_index);
+    }
+}
+
+test "pipe EOF at a 64 KiB boundary flushes the same centered FIR tail as file conversion" {
+    var cli: Cli = .{ .tmp = testing.tmpDir(.{}) };
+    defer cli.deinit();
+    const arena = cli.memory.allocator();
+    const bytes = try arena.alloc(u8, 2 * 64 * 1024);
+    var prng = std.Random.DefaultPrng.init(7001);
+    prng.random().bytes(bytes);
+    try cli.write("raw", bytes);
+    const settings = [_][]const u8{ "--format", "ci16_le", "--rate-hz", "23040000", "--shift-hz", "-7050000" };
+    _ = try cli.runTool(paths.convert_exe, &(.{ "raw", "file" } ++ settings), 0);
+
+    const exe = try std.Io.Dir.cwd().realPathFileAlloc(io, paths.capture_exe, arena);
+    var child = try std.process.spawn(io, .{
+        .argv = &(.{ exe, "pipe", "--stdin" } ++ settings),
+        .cwd = .{ .dir = cli.tmp.dir },
+        .stdin = .pipe,
+        .stdout = .ignore,
+    });
+    defer child.kill(io);
+    try child.stdin.?.writeStreamingAll(io, bytes[0..3]);
+    try child.stdin.?.writeStreamingAll(io, bytes[3..]);
+    child.stdin.?.close(io);
+    child.stdin = null;
+    try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, try child.wait(io));
+
+    try testing.expectEqualSlices(u8, try cli.read("file/samples.cf32"), try cli.read("pipe/samples.cf32"));
+    try testing.expectEqualStrings(try cli.read("file/capture.json"), try cli.read("pipe/capture.json"));
 }

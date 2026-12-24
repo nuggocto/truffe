@@ -14,6 +14,7 @@ block (MIB). Cells can reuse a PCI.
 ```text
 I/Q acquisition                   External preprocessing
   published SDR file -----------> convert (mix, filter, decimate) --+
+  receiver pipe or simulator ---> capture (same preprocessing) -----+
   independent carrier sums ----------------------------------------+
   generate (optional noise, CFO and taps) --------------------------+
                                                                    |
@@ -52,8 +53,9 @@ The design records explain [global peak selection](decisions/0001-global-peak-se
 [SDR preprocessing](decisions/0005-real-capture-preprocessing.md),
 [the optional terminal](decisions/0006-optional-vaxis-tui.md),
 [release evidence](decisions/0007-reproducible-release-evidence.md),
-[shared PSS templates](decisions/0008-second-profile-30khz-case-c.md) and
-[SSS equalization and PBCH](decisions/0009-multipath-equalization-and-pbch-mib.md).
+[shared PSS templates](decisions/0008-second-profile-30khz-case-c.md),
+[SSS equalization and PBCH](decisions/0009-multipath-equalization-and-pbch-mib.md)
+and [receive-only capture](decisions/0010-receive-only-sdr-capture.md).
 
 ## Toolchain and workflow
 
@@ -79,6 +81,7 @@ zig build bench -Doptimize=fast      # profile the 20 ms detector
 zig build                  # build debug binary into zig-out/bin/truffe
 zig build run -- --help    # run CLI directly
 zig build convert -Doptimize=safe -- --help  # convert an SDR file
+zig build capture -Doptimize=safe -- --help  # read a receiver pipe or simulate one
 zig build -Doptimize=safe  # safety-checked optimized build
 zig build -Doptimize=fast  # unchecked optimized build for benchmarks
 ```
@@ -104,6 +107,7 @@ mise run build:safe        # safety-checked release build
 mise run build:fast        # unchecked release build for benchmarks
 mise run run -- --help     # run the truffe CLI with arguments
 mise run convert -- --help # convert an SDR file in safe mode
+mise run capture -- --help # capture a bounded I/Q stream in safe mode
 mise run ci                # run fmt:check, check, test, build:safe and plots:check
 ```
 
@@ -975,6 +979,120 @@ tests compare generated samples including prefixes against the independent
 recordings within `1e-9` per component. They also cover missing and ambiguous
 evidence, negative signals, malformed files and report formats.
 
+## Receive-only SDR capture
+
+`capture` reads one stream of interleaved I/Q pairs into a new directory.
+The receiver runs offline on the completed capture. No physical SDR was
+attached to the development Linux host. The tests exercise an OS pipe and
+seeded ADC streams through quantization, DC removal, mixing, decimation
+and MIB decoding. The hardware commands below are untested examples.
+
+```sh
+zig build -Doptimize=safe
+zig build capture -Doptimize=safe -- rx --simulate --format cs8 \
+  --rate-hz 15360000 --shift-hz -1920000 --pci 127 --sfn 642 \
+  --dc-re 0.25 --dc-remove
+./zig-out/bin/truffe inspect rx/capture.json
+./zig-out/bin/truffe detect rx/capture.json
+./zig-out/bin/truffe decode rx/capture.json
+```
+
+The example produces 192,000 samples at 7.68 MS/s. Look for PCI 127,
+SFN 642 and `crc_ok: true`. The simulator places one useful PSS at output
+index 4096 and samples the four OFDM symbols at the requested input rate.
+It adds the specified shift and residual `--cfo-hz`, complex Gaussian
+noise and `--dc-re` / `--dc-im` before rounding and saturating each ADC
+component. `--snr-db` defaults to 30 dB relative to useful PSS power
+before filtering. Defaults are PCI 127, seed 7001, zero CFO and DC,
+`cs8` and the selected profile rate. Omit `--sfn` for an SSB without a
+valid MIB. Repeat the same options and seed to replay the same bytes.
+
+### Input and output contract
+
+Choose exactly one of `--stdin` and `--simulate`. For stdin specify both
+`--format` and `--rate-hz`. Each pair is I then Q. Keep tool diagnostics
+off the binary stream.
+
+| Format | Conversion per component | Sources |
+| --- | --- | --- |
+| `cu8` | Unsigned offset binary, (byte − 127.5) / 127.5 | Both |
+| `cs8` | Signed byte / 128 | Both |
+| `ci16_le` | Signed little-endian integer / 32768 | Both |
+| `ci32_le` | Signed little-endian integer / 2147483648 | Stdin |
+| `cf32_le` | Finite little-endian IEEE-754 float | Stdin |
+
+`--duration-ms` defaults to 25 and sets a sample budget using the input
+rate. Alternatively, `--max-samples` counts complex input pairs. A pipe
+may end early on a complete pair. Empty input, partial pairs, NaN and
+infinity fail the capture. The requested output must fit 2,097,152 pairs
+(16 MiB), even if the pipe might close earlier. The tool refuses existing
+output paths, including symlinks, and removes partial files on failure.
+
+`--dc-remove` subtracts each 64 KiB input block's complex mean before
+mixing, including the final short block. This removes constant receiver
+leakage before the mixer shifts it. It also removes any signal mean in
+that block, which matters for short input. The [conversion contract](#conversion-contract)
+defines the shift sign, centered filter and decimation. Choose a shift
+that keeps the complete SSB within the recorded bandwidth.
+
+`capture.json` (schema 3) points to `samples.cf32`. The JSON summary on
+stdout also goes to `rx_meta.json`. It records the source, format, rates
+and counts, shift, decimation, DC removal and mean input I/Q before
+correction. `clipped_samples` counts a pair once if either component hits
+an integer rail or reaches magnitude 1 or more for floats. Optional
+`--driver` and `--center-freq-hz` record provenance only. The external
+program controls tuning, gain and sampling.
+
+### Choosing a receiver
+
+A 15 kHz SSB spans 240 × 15 kHz = 3.6 MHz. An 8-bit
+[RTL-SDR](https://www.rtl-sdr.com/about-rtl-sdr/) tops out at 3.2 MS/s,
+too narrow even before guard bands. Truffe requires an integer multiple
+of 7.68 MS/s for `--profile 15khz` (default) or 15.36 MS/s for
+`--profile 30khz`. The decimation factor must be 1 through 16.
+
+| Input MS/s | 15 kHz factor | 30 kHz factor |
+| ---: | ---: | ---: |
+| 7.68 | 1 | Unsupported |
+| 15.36 | 2 | 1 |
+| 23.04 | 3 | Unsupported |
+| 30.72 | 4 | 2 |
+| 122.88 | 16 | 8 |
+
+HackRF One at 15.36 MS/s supplies signed 8-bit pairs for either profile.
+For bladeRF or USRP, check the actual rate, bandwidth and sample format
+reported by the driver. Model and host throughput limit the available
+rates. A 16-bit stream from an [Airspy R2](https://airspy.com/airspy-r2/)
+at 10 MS/s needs external resampling for the 15 kHz profile.
+
+These Linux examples assume one channel, a little-endian host and an
+SSB centered at the chosen frequency. Set `freq` to the receive frequency
+in Hz. The [HackRF utility](https://manpages.debian.org/unstable/hackrf/hackrf_transfer.1.en.html)
+and [rx_sdr](https://github.com/rxseger/rx_tools) can write raw pairs to
+stdout. For [uhd_rx_cfile](https://manpages.debian.org/bookworm/gnuradio/uhd_rx_cfile.1.en.html),
+use a fresh file to keep any status messages separate.
+
+```sh
+freq=950000000
+hackrf_transfer -r - -f "$freq" -s 15360000 -n 384000 |
+  zig build capture -Doptimize=safe -- hackrf-rx --stdin --format cs8 \
+    --rate-hz 15360000 --center-freq-hz "$freq" --driver hackrf
+
+rx_sdr -f "$freq" -s 15360000 -n 384000 -F CS16 - |
+  zig build capture -Doptimize=safe -- soapy-rx --stdin --format ci16_le \
+    --rate-hz 15360000 --center-freq-hz "$freq" --driver SoapySDR
+
+raw=$(mktemp)
+uhd_rx_cfile -f "$freq" --samp-rate 30720000 -N 768000 -s "$raw" &&
+  zig build capture -Doptimize=safe -- usrp-rx --stdin --format ci16_le \
+    --rate-hz 30720000 --profile 30khz --center-freq-hz "$freq" --driver UHD < "$raw"
+rm -f "$raw"
+```
+
+Check the producer's overrun messages and compare the reported input
+count with the requested length. A raw pipe carries no timestamps or
+indication of lost samples.
+
 ## Real SDR recordings
 
 The two outdoor n78 recordings from Murcia each yielded a pair of strong
@@ -1395,9 +1513,12 @@ checks below are manual regression checks.
 | `tools/study.zig`, `tools/evaluate_study.zig` | Seeded noise, SNR, CFO and multipath measurements |
 | `tools/generate_plots.zig` | SVG rendering and byte checks for fixture diagnostics, studies and saved timings |
 | `tools/bench.zig` | Deterministic capture profiling, CPU timing and direct parity checks |
-| `tools/convert_capture.zig` | Raw IQ conversion, SigMF checks, mixing and centered decimation |
+| `tools/convert_capture.zig` | Regular file selection, slicing and SigMF checks |
+| `tools/capture_sdr.zig` | Receive-only pipe and deterministic ADC simulator |
+| `tools/iq_pipeline.zig` | Pair decoding, DC and clipping statistics, mixing, decimation and capture files |
+| `tools/sample_ssb.zig` | Fractional-time SSB sampling for simulation and clock drift tests |
 | `tests/real_world_test.zig` | Synthetic interference, repetition, oscillator and clock errors |
-| `tests/sdr.zig` | Shared test receiver and fractional-time SSB synthesis |
+| `tests/sdr.zig` | Shared test receiver and cell parameters |
 | `tests/cli_test.zig` | Integration tests against the built CLI |
 | `build.zig`, `build.zig.zon` | Package inputs, executable, compile checks and test graph |
 
