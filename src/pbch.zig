@@ -91,7 +91,7 @@ fn unpack(scrambled: polar.Payload, pci: u16, index: u3, l_max: LMax) ?Mib {
     var word: u32 = 0;
     for (g) |pos| word = (word << 1) | bits[pos];
     const input: InterleaverInput = @bitCast(word);
-    if (input.choice != 0) return null;
+    if (input.choice != 0 or input.reserved != 0) return null;
     const mib: Mib = .{
         .sfn = input.sfn,
         .ssb_index = ssbIndex(index, l_max),
@@ -225,7 +225,9 @@ fn interpolate(h: []const Complex, k: usize, offset: usize) Complex {
 
 fn softBits(grid: *const Grid, pci: u16, index: u3, l_max: LMax, llrs: *[polar.e]f64) bool {
     const pilots = estimatePilots(grid, pci, index);
-    const sigma2 = sync.noiseVariance(pilots[0..60], pilots[0..60]);
+    const sigma1 = sync.noiseVariance(pilots[0..60], pilots[0..60]);
+    const sigma3 = sync.noiseVariance(pilots[84..144], pilots[84..144]);
+    const sigma2 = if (sigma1 > 0 and sigma3 > 0) 0.5 * (sigma1 + sigma3) else @max(sigma1, sigma3);
     if (!(sigma2 > 0) or !std.math.isFinite(sigma2)) return false;
     const scale = 2 * std.math.sqrt2 / sigma2;
     var gold = channelGold(pci, ssbIndex(index, l_max));
@@ -383,4 +385,27 @@ test "partial blocks, inconsistent half frames, invalid indices and noise cannot
     try std.testing.expect(unpack(bits, 127, 0, .eight) != null);
     try nr.generator.generate(.{ .noise = .{ .seed = 42 } }, &samples);
     try std.testing.expectEqual(null, (try decodeSsb(&samples, 127, 0, profile, .four)).mib);
+
+    // Flipping either TS 38.212 reserved bit (a[30] or a[31] -> g[12]=3, g[13]=2) must fail unpack.
+    for ([_]usize{ g[12], g[13] }) |pos| {
+        var bad = bits;
+        bad[pos] ^= 1;
+        try std.testing.expectEqual(null, unpack(bad, 127, 0, .eight));
+        try std.testing.expectEqual(null, unpack(bad, 127, 4, .four));
+    }
+
+    // Erasing symbol 1 must still decode via symbol 3 pilot noise estimation and repetition combining.
+    const mib: Mib = .{ .sfn = 642, .ssb_index = 2, .half_frame = 1, .k_ssb = 22 };
+    var erased: [4096 + lookahead]Complex = undefined;
+    try nr.generator.generate(.{ .ssb = .{
+        .profile = profile,
+        .pss_useful_start = 4096,
+        .n_id_1 = 42,
+        .n_id_2 = 1,
+        .gain = .{ .re = 1 },
+        .mib = mib,
+    } }, &erased);
+    @memset(erased[4096 + stride ..][0..fft_size], .{});
+    const decoded = try decodeSsb(erased[4096..], 127, 0, profile, .four);
+    try std.testing.expectEqual(mib, decoded.mib.?);
 }

@@ -929,7 +929,9 @@ subcarriers. Symbol 2 carries PBCH on 0..47 and 192..239 alongside SSS.
 The DM-RS comb occupies 144 resource elements at `k = 4m + (PCI mod 4)`.
 The remaining 432 carry QPSK symbols from an all-zero coded bit stream
 scrambled with the PCI-seeded Gold sequence. These blocks exercise the full
-resource grid without channel coding or a decodable MIB.
+resource grid without encoding an explicit MIB; an all-zero coded stream
+can still coincide with a valid MIB (for example, PCI 0 decodes to SFN 560
+and re-encodes identically).
 
 Every complete-SSB 4x240 resource-element grid (PSS, SSS, 144 DM-RS pilots,
 432 PBCH QPSK symbols and guard zeros) is also cross-checked against SHA-256
