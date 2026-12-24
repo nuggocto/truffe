@@ -111,13 +111,26 @@ pub const DetectionReport = struct {
     pub fn validate(self: DetectionReport) !void {
         try validateHeader(self.schema_version, self.sample_count);
         if (self.candidates.len > detector.max_candidates) return error.InvalidCandidate;
-        for (self.candidates, 0..) |c, i| {
-            // Schema 3 reports omit the capture profile. Both CFO checks must fit the same grid.
-            for (nr.Profile.supported) |profile| {
-                if (std.mem.findScalar(f64, &profile.coarseCfoGrid(), c.coarse_cfo_hz) == null) continue;
-                if (@abs(c.cfo_hz - c.coarse_cfo_hz) <= @as(f64, @floatFromInt(profile.subcarrier_spacing_hz))) break;
-            } else return error.InvalidCandidate;
+        // Schema 3 reports omit the capture profile; every candidate must fit one common grid.
+        var matches_profile = false;
+        for (nr.Profile.supported) |profile| {
+            const grid = profile.coarseCfoGrid();
+            const max_delta: f64 = @floatFromInt(profile.subcarrier_spacing_hz);
+            var all_fit = true;
+            for (self.candidates) |c| {
+                if (std.mem.findScalar(f64, &grid, c.coarse_cfo_hz) == null or !(@abs(c.cfo_hz - c.coarse_cfo_hz) <= max_delta)) {
+                    all_fit = false;
+                    break;
+                }
+            }
+            if (all_fit) {
+                matches_profile = true;
+                break;
+            }
+        }
+        if (!matches_profile) return error.InvalidCandidate;
 
+        for (self.candidates, 0..) |c, i| {
             if (c.sample_index >= detector.windowCount(self.sample_count) or
                 c.n_id_2 >= nr.n_id_2_count or c.competing_nid2 >= nr.n_id_2_count or c.n_id_2 == c.competing_nid2 or
                 !validScores(c.score, c.competing_nid2_score) or c.score < detector.min_score)
@@ -230,3 +243,42 @@ pub const Inspection = struct {
         });
     }
 };
+
+test "DetectionReport rejects candidates mixing 15 kHz and 30 kHz coarse CFO grids" {
+    const base: detector.Candidate = .{
+        .sample_index = 4096,
+        .coarse_cfo_hz = 2500,
+        .cfo_hz = 2500,
+        .n_id_2 = 1,
+        .score = 0.9,
+        .competing_nid2 = 0,
+        .competing_nid2_score = 0.01,
+        .n_id_1 = 42,
+        .pci = 127,
+        .sss_score = 0.9,
+        .competing_nid1 = 0,
+        .competing_nid1_score = 0.01,
+        .status = .candidate_pci,
+    };
+    var second = base;
+    second.sample_index = 5000;
+    second.coarse_cfo_hz = 15000;
+    second.cfo_hz = 15000;
+
+    const mixed: DetectionReport = .{
+        .schema_version = schema_version,
+        .sample_count = 8192,
+        .candidates = &.{ base, second },
+    };
+    try std.testing.expectError(error.InvalidCandidate, mixed.validate());
+
+    var valid_30k = base;
+    valid_30k.coarse_cfo_hz = 5000;
+    valid_30k.cfo_hz = 7500;
+    const consistent: DetectionReport = .{
+        .schema_version = schema_version,
+        .sample_count = 8192,
+        .candidates = &.{ valid_30k, second },
+    };
+    try consistent.validate();
+}

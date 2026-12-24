@@ -216,7 +216,7 @@ fn pss(self: *View, area: Window, m: *const Model) void {
         if (e.count > 1) {
             const other = e.peaks[1].sample_index;
             const dt = @max(c.sample_index, other) - @min(c.sample_index, other);
-            const ms = @as(f64, @floatFromInt(dt)) * 1000 / nr.Profile.fr1_15khz_case_a.sample_rate_hz;
+            const ms = @as(f64, @floatFromInt(dt)) * 1000 / @as(f64, @floatFromInt(e.profile.sample_rate_hz));
             const summary = self.fmt("{d} peaks · #2 @ {d} · Δ {d:.2} ms", .{ e.count, other, ms });
             self.label(win, 1, h + 3, summary, p.ruler);
         } else {
@@ -460,9 +460,46 @@ test "stronger peak marker wins when two candidates share one scope column" {
 
     var screen = try vaxis.Screen.init(t.allocator, .{ .cols = 110, .rows = 32, .x_pixel = 0, .y_pixel = 0 });
     defer screen.deinit(t.allocator);
-    var view: View = .{ .palette = Palette.init(.dark, true, false) };
+    var view: View = .{ .palette = Palette.init(.dark, true, false), .snapshot = true };
     view.draw(window(&screen), &m);
     // PSS card starts at x=33, inner border +1 -> 34, chart x_off=6 -> col 40, marker row y=2+1=3.
     const marker = screen.buf[3 * 110 + 40].char.grapheme;
     try t.expectEqualStrings("1", marker);
+}
+
+test "multi-peak interval uses the capture profile sample rate" {
+    const t = std.testing;
+    var e: @import("telemetry.zig").Evidence = .{
+        .profile = nr.Profile.fr1_30khz_case_c,
+        .sample_count = 320_000,
+        .trace = .{ .windows = detector.windowCount(320_000) },
+        .count = 2,
+        .max_score = 1,
+    };
+    e.peaks[0] = .{
+        .sample_index = 4096,
+        .coarse_cfo_hz = 0,
+        .cfo_hz = 0,
+        .n_id_2 = 1,
+        .score = 1,
+        .competing_nid2 = 0,
+        .competing_nid2_score = 0.001,
+        .n_id_1 = 42,
+        .pci = 127,
+        .sss_score = 1,
+        .competing_nid1 = 0,
+        .competing_nid1_score = 0.01,
+        .status = .candidate_pci,
+    };
+    e.peaks[1] = e.peaks[0];
+    e.peaks[1].sample_index = 311_296;
+
+    var screen = try vaxis.Screen.init(t.allocator, .{ .cols = 110, .rows = 32, .x_pixel = 0, .y_pixel = 0 });
+    defer screen.deinit(t.allocator);
+    var view: View = .{ .palette = Palette.init(.dark, true, false), .snapshot = true };
+    var m: Model = .{ .evidence = e, .tick = 48 };
+    view.draw(window(&screen), &m);
+    try t.expect(contains(&screen, "15.36 MS/s"));
+    try t.expect(contains(&screen, "20.00 ms"));
+    try t.expect(!contains(&screen, "40.00 ms"));
 }
