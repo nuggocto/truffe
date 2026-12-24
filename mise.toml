@@ -36,6 +36,10 @@ run = "zig build run --"
 description = "Convert raw SDR samples to a Truffe capture"
 run = "zig build convert -Doptimize=safe --"
 
+[tasks.capture]
+description = "Capture receive-only I/Q from stdin or a seeded simulator"
+run = "zig build capture -Doptimize=safe --"
+
 [tasks.ci]
 description = "Run the full CI verification suite locally"
 depends = ["fmt:check", "check", "test", "build:safe", "plots:check"]

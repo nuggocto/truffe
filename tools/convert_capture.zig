@@ -7,10 +7,12 @@ const Capture = truffe.manifest.CaptureManifest;
 const testing = std.testing;
 
 const default_profile = truffe.Profile.fr1_15khz_case_a;
-const max_factor = 16;
-const max_delay = 11 * max_factor;
-const chunk_bytes = 64 * 1024;
-const tau = 2 * std.math.pi;
+const pipeline = @import("iq_pipeline.zig");
+const Format = pipeline.Format;
+const Decimator = pipeline.Decimator;
+const mix = pipeline.mix;
+const tau = pipeline.tau;
+const chunk_bytes = pipeline.chunk_bytes;
 
 const usage =
     \\Usage: convert_capture INPUT OUTPUT_DIR --format ci16_le|ci32_le|cf32_le --rate-hz HZ
@@ -21,35 +23,6 @@ const usage =
     \\Start and length count complex input samples (default the entire file).
     \\
 ;
-
-const Format = enum {
-    ci16_le,
-    ci32_le,
-    cf32_le,
-
-    fn pairBytes(self: Format) usize {
-        return if (self == .ci16_le) 4 else 8;
-    }
-
-    fn decode(self: Format, bytes: []const u8, samples: []Complex) !void {
-        if (bytes.len % self.pairBytes() != 0) return error.TruncatedSamplePair;
-        if (bytes.len / self.pairBytes() != samples.len) return error.SampleCountMismatch;
-
-        switch (self) {
-            inline .ci16_le, .ci32_le => |format| {
-                const T = if (format == .ci16_le) i16 else i32;
-                const width = @sizeOf(T);
-                const scale = if (format == .ci16_le) 0x1p-15 else 0x1p-31;
-                for (samples, 0..) |*x, i| {
-                    const pair = bytes[i * 2 * width ..][0 .. 2 * width];
-                    x.re = @as(f64, @floatFromInt(std.mem.readInt(T, pair[0..width], .little))) * scale;
-                    x.im = @as(f64, @floatFromInt(std.mem.readInt(T, pair[width..], .little))) * scale;
-                }
-            },
-            .cf32_le => try iq.decode(bytes, samples),
-        }
-    }
-};
 
 const Options = struct {
     profile: truffe.Profile = default_profile,
@@ -77,6 +50,7 @@ const Options = struct {
             const value = args[i + 1];
             if (std.mem.eql(u8, key, "--format")) {
                 format = std.meta.stringToEnum(Format, value) orelse return error.InvalidFormat;
+                if (format == .cu8 or format == .cs8) return error.InvalidFormat;
             } else if (std.mem.eql(u8, key, "--profile")) {
                 profile = truffe.Profile.parseCli(value) orelse return error.UnsupportedProfile;
             } else if (std.mem.eql(u8, key, "--rate-hz")) {
@@ -92,8 +66,7 @@ const Options = struct {
             } else return error.UnknownOption;
         }
 
-        const output_rate = profile.sample_rate_hz;
-        if (rate == 0 or rate % output_rate != 0 or rate / output_rate > max_factor) return error.InvalidRate;
+        _ = try pipeline.decimation(profile, rate);
         if (!std.math.isFinite(shift)) return error.InvalidShift;
         if (count == 0) return error.EmptySlice;
         return .{
@@ -157,111 +130,18 @@ fn checkMetadata(dir: Io.Dir, io: Io, arena: std.mem.Allocator, path: []const u8
     if (meta.global.@"core:num_channels" != 1) return error.UnsupportedChannelCount;
 }
 
-fn mix(samples: []Complex, offset: usize, shift: f64, rate: f64) void {
-    if (shift == 0) return;
-    const radians = -tau * @rem(shift, rate) / rate;
-    const step = Complex.expI(radians);
-    var oscillator = Complex.expI(radians * @as(f64, @floatFromInt(offset)));
-    for (samples) |*x| {
-        x.* = x.mul(oscillator);
-        oscillator = oscillator.mul(step);
-    }
-}
+const FileSlice = struct {
+    file: Io.File,
+    io: Io,
+    offset: u64,
 
-const Decimator = struct {
-    factor: usize,
-    taps: [2 * max_delay + 1]f64 = undefined,
-    history: [2 * max_delay]Complex = @splat(.{}),
-    pending: usize,
-
-    fn init(factor: usize) Decimator {
-        const delay = 11 * factor;
-        if (factor == 1) return .{ .factor = 1, .pending = 0 };
-        var self: Decimator = .{ .factor = factor, .pending = delay };
-
-        // The midpoint between the SSB edge and output Nyquist scales with SCS.
-        const cutoff = (2.82 / 7.68) / @as(f64, @floatFromInt(factor));
-        const taps = self.taps[0 .. 2 * delay + 1];
-        var sum: f64 = 0;
-        for (taps, 0..) |*tap, i| {
-            const t = @as(f64, @floatFromInt(i)) - @as(f64, @floatFromInt(delay));
-            const angle = std.math.pi * t / @as(f64, @floatFromInt(delay));
-            const window = 0.42 + 0.5 * @cos(angle) + 0.08 * @cos(2 * angle);
-            const sinc = if (i == delay) 2 * cutoff else @sin(tau * cutoff * t) / (std.math.pi * t);
-            tap.* = sinc * window;
-            sum += tap.*;
-        }
-        for (taps) |*tap| tap.* /= sum;
-        return self;
-    }
-
-    // The first window starts at -delay. Later chunks carry every sample from the
-    // next window start, including the decimation phase when count % factor != 0.
-    fn process(self: *Decimator, buffer: []Complex, count: usize, final: bool) []Complex {
-        if (self.factor == 1) return buffer[0..count];
-        const delay = 11 * self.factor;
-        const taps = self.taps[0 .. 2 * delay + 1];
-        const end = self.pending + count;
-        const padded = buffer[0 .. end + if (final) delay else 0];
-        @memcpy(padded[0..self.pending], self.history[0..self.pending]);
-        @memset(padded[end..], .{});
-
-        // Each output overwrites only samples already consumed by the next window.
-        var pos: usize = 0;
-        var written: usize = 0;
-        while (pos + taps.len <= padded.len) : (pos += self.factor) {
-            var sum: Complex = .{};
-            for (padded[pos..][0..taps.len], taps) |x, tap| sum = sum.add(x.scale(tap));
-            padded[written] = sum;
-            written += 1;
-        }
-        self.pending = padded.len - pos;
-        @memcpy(self.history[0..self.pending], padded[pos..]);
-        return padded[0..written];
+    pub fn readSliceShort(self: *FileSlice, bytes: []u8) !usize {
+        if (try self.file.readPositionalAll(self.io, bytes, self.offset) != bytes.len)
+            return error.TruncatedSamplePair;
+        self.offset += bytes.len;
+        return bytes.len;
     }
 };
-
-fn stream(
-    io: Io,
-    input: Io.File,
-    output: Io.File,
-    options: Options,
-    length: usize,
-    source: []const u8,
-    destination: []const u8,
-    failed_path: ?*[]const u8,
-) !usize {
-    var bytes: [chunk_bytes]u8 = undefined;
-    var buffer: [chunk_bytes / 4 + 3 * max_delay]Complex = undefined;
-    const width = options.format.pairBytes();
-    var fir = Decimator.init(options.factor());
-    var offset: usize = 0;
-    var written: usize = 0;
-    while (offset < length) {
-        const count = @min(bytes.len / width, length - offset);
-        const raw = bytes[0 .. count * width];
-        if (failed_path) |p| p.* = source;
-        if (try input.readPositionalAll(io, raw, (options.start + offset) * width) != raw.len)
-            return error.TruncatedSamplePair;
-
-        const samples = buffer[fir.pending..][0..count];
-        try options.format.decode(raw, samples);
-        mix(samples, offset, options.shift_hz, @floatFromInt(options.rate_hz));
-        offset += count;
-
-        var result = fir.process(&buffer, count, offset == length);
-        written += result.len;
-        if (failed_path) |p| p.* = destination;
-        while (result.len > 0) {
-            const chunk = result[0..@min(iq.chunk_samples, result.len)];
-            const encoded = bytes[0 .. chunk.len * iq.pair_bytes];
-            try iq.encode(chunk, encoded);
-            try output.writeStreamingAll(io, encoded);
-            result = result[chunk.len..];
-        }
-    }
-    return written;
-}
 
 fn convert(
     dir: Io.Dir,
@@ -281,20 +161,17 @@ fn convert(
         try checkMetadata(dir, io, arena, path, options);
     }
 
-    if (failed_path) |p| p.* = destination;
-    try dir.createDir(io, destination, .default_dir);
-    errdefer dir.deleteDir(io, destination) catch {};
-    const out = try dir.openDir(io, destination, .{});
-    defer out.close(io);
-    const file = try out.createFile(io, "samples.cf32", .{});
-    errdefer out.deleteFile(io, "samples.cf32") catch {};
-    defer file.close(io);
-    const written = try stream(io, input, file, options, length, source, destination, failed_path);
-    const capture = Capture.initForProfile(options.profile, written);
-    if (failed_path) |p| p.* = destination;
-    errdefer out.deleteFile(io, "capture.json") catch {};
-    try out.writeFile(io, .{ .sub_path = "capture.json", .data = try std.json.Stringify.valueAlloc(arena, capture, .{}) });
-    return capture;
+    var reader: FileSlice = .{ .file = input, .io = io, .offset = options.start * options.format.pairBytes() };
+    const result = try pipeline.writeCapture(dir, io, arena, destination, &reader, .{
+        .profile = options.profile,
+        .format = options.format,
+        .rate_hz = options.rate_hz,
+        .shift_hz = options.shift_hz,
+        .limit = length,
+        .source_path = source,
+        .failed_path = failed_path,
+    });
+    return result.capture;
 }
 
 pub fn main(init: std.process.Init) !u8 {
