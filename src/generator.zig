@@ -12,12 +12,13 @@ pub const Impairments = struct {
     seed: u64 = 0,
     taps: []const Tap = &.{},
 
-    fn apply(self: Impairments, samples: []Complex, gain: Complex, beta_pss: f64) !void {
+    fn apply(self: Impairments, sample_rate_hz: u32, samples: []Complex, gain: Complex, beta_pss: f64) !void {
         if (!std.math.isFinite(self.cfo_hz)) return error.InvalidCfo;
         if (self.taps.len != 0) try applyMultipath(samples, self.taps);
 
         if (self.cfo_hz != 0) {
-            const step = 2 * std.math.pi * @rem(self.cfo_hz, profile.sample_rate_hz) / profile.sample_rate_hz;
+            const rate: f64 = @floatFromInt(sample_rate_hz);
+            const step = 2 * std.math.pi * @rem(self.cfo_hz, rate) / rate;
             for (samples, 0..) |*x, i| x.* = x.mul(Complex.expI(step * @as(f64, @floatFromInt(i))));
         }
 
@@ -58,6 +59,7 @@ fn addNoise(samples: []Complex, sigma: f64, seed: u64) void {
 }
 
 pub const Burst = struct {
+    profile: nr.Profile = nr.Profile.fr1_15khz_case_a,
     pss_useful_start: usize,
     n_id_2: u8,
     n_id_1: u16 = 42,
@@ -180,7 +182,7 @@ pub fn generate(waveform: Waveform, samples: []Complex) !void {
         },
         .pss, .pss_sss, .ssb => |burst| {
             try burst.write(samples, std.meta.activeTag(waveform));
-            try burst.impairments.apply(samples, burst.gain, burst.beta_pss);
+            try burst.impairments.apply(burst.profile.sample_rate_hz, samples, burst.gain, burst.beta_pss);
         },
     }
 }

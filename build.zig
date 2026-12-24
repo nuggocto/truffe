@@ -91,6 +91,10 @@ pub fn build(b: *std.Build) void {
     eval_long.addArgs(&.{ "--profile", "20ms" });
     b.step("eval:20ms", "Measure blind detection on seeded 20 ms captures").dependOn(&eval_long.step);
 
+    const eval_case_c = b.addRunArtifact(study);
+    eval_case_c.addArgs(&.{ "--profile", "30khz" });
+    b.step("eval:30khz", "Measure blind detection on 20 ms Case C captures").dependOn(&eval_case_c.step);
+
     const bench = b.addExecutable(.{
         .name = "bench",
         .root_module = b.createModule(.{
@@ -102,6 +106,7 @@ pub fn build(b: *std.Build) void {
     });
     check_step.dependOn(&bench.step);
     const run_bench = b.addRunArtifact(bench);
+    run_bench.addPassthruArgs();
     b.step("bench", "Profile direct and FFT detection on 20 ms captures").dependOn(&run_bench.step);
 
     const run_mod_tests = b.addRunArtifact(mod_tests);

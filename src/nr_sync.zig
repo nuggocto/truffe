@@ -6,10 +6,14 @@ const profile = nr.Profile.fr1_15khz_case_a;
 const length = nr.pss_len;
 pub const Symbol = [profile.fft_size]Complex;
 pub const Sequence = [length]i8;
-pub const coarse_cfo_grid = [_]f64{ -7500, -5000, -2500, 0, 2500, 5000, 7500 };
+pub const coarse_cfo_grid = profile.coarseCfoGrid();
 
 pub fn correction(cfo_hz: f64, k: usize) Complex {
-    return Complex.expI(-2 * std.math.pi * cfo_hz * @as(f64, @floatFromInt(k)) / profile.sample_rate_hz);
+    return correctionForProfile(profile, cfo_hz, k);
+}
+
+pub fn correctionForProfile(p: nr.Profile, cfo_hz: f64, k: usize) Complex {
+    return Complex.expI(-2 * std.math.pi * cfo_hz * @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(p.sample_rate_hz)));
 }
 
 fn mSequence(seed: [7]u1, tap: usize) Sequence {
@@ -75,6 +79,7 @@ pub const PssTemplates = struct {
                 c.* = x.conj();
                 energy.* += x.magSq();
             }
+            // Both grids rotate by k / (6 * 512) cycles per sample.
             for (&self.rotated_conjugates, coarse_cfo_grid) |*bank, hz| {
                 for (&bank[id], conjugates, 0..) |*r, c, k| r.* = c.mul(correction(hz, k));
             }

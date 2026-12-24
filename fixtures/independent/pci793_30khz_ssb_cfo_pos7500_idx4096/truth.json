@@ -1,0 +1,11 @@
+{
+  "schema_version": 3,
+  "sample_count": 8192,
+  "expected": {
+    "sample_index": 4096,
+    "n_id_2": 1,
+    "n_id_1": 264,
+    "pci": 793,
+    "cfo_hz": 7500
+  }
+}

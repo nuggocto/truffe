@@ -25,6 +25,7 @@ const SSB_GRID_SHA256 = [_]struct { pci: u16, hex: *const [64]u8 }{
     .{ .pci = 0, .hex = "c1c035e50af78e972dc4d8e5d549c13f4a196cbfdb3c8d4f625dad8d81547645" },
     .{ .pci = 127, .hex = "1920b4e5fab58bd6f5c0fbefb78e3f72f2087a868934d48fab875c85b4e2e63e" },
     .{ .pci = 502, .hex = "18c5804078f27dd7a15009cf3137df2c81997954cdb14f9ec1531adc9a1d0efa" },
+    .{ .pci = 793, .hex = "c221dc6635bcc3bb510d9d69096aa73b9a7b1fb8f69b36cbba20d3362ceb35eb" },
     .{ .pci = 1007, .hex = "5317d819f4bf4de53e80580c1e3169f2e4de53f55544235aeddd8d9da8092e5f" },
 };
 
@@ -106,6 +107,11 @@ const Capture = struct {
     full: bool = false,
     boost: bool = false,
     cfo_hz: f64 = 0,
+    case_c: bool = false,
+
+    fn rate(self: Capture) u32 {
+        return if (self.case_c) 15_360_000 else 7_680_000;
+    }
 };
 
 const captures = [_]Capture{
@@ -119,6 +125,9 @@ const captures = [_]Capture{
     .{ .name = "pci1007_ssb_idx1132", .start = 1132, .count = 4096, .gain = .init(-0.375, 0.625), .nid2 = 2, .pci = 1007, .full = true },
     .{ .name = "pci127_ssb_cfo_pos3750_idx4096", .start = 4096, .count = 8192, .gain = .init(0.5, 0.25), .nid2 = 1, .pci = 127, .full = true, .cfo_hz = 3750 },
     .{ .name = "pci502_ssb_cfo_neg7500_idx400", .start = 400, .count = 3072, .gain = .init(0.6, -0.3), .nid2 = 1, .pci = 502, .full = true, .boost = true, .cfo_hz = -7500 },
+    .{ .name = "pci127_30khz_ssb_idx4096", .start = 4096, .count = 8192, .gain = .init(0.5, 0.25), .nid2 = 1, .pci = 127, .full = true, .case_c = true },
+    .{ .name = "pci793_30khz_ssb_cfo_pos7500_idx4096", .start = 4096, .count = 8192, .gain = .init(0.5, 0.25), .nid2 = 1, .pci = 793, .full = true, .case_c = true, .cfo_hz = 7500 },
+    .{ .name = "pci502_30khz_ssb_cfo_neg15000_idx400", .start = 400, .count = 4096, .gain = .init(0.6, -0.3), .nid2 = 1, .pci = 502, .full = true, .case_c = true, .boost = true, .cfo_hz = -15000 },
 };
 
 fn checkSsbGrid(grid: *const Grid, pci: u16) !void {
@@ -183,7 +192,7 @@ fn waveform(c: Capture, primary: Signs, bytes: []u8) !void {
         for (start - 36..start + 512) |i| {
             var value = symbol[(i + 512 - start) % 512];
             if (c.cfo_hz != 0) {
-                const phase = 2 * std.math.pi * c.cfo_hz * @as(f64, @floatFromInt(i)) / 7_680_000;
+                const phase = 2 * std.math.pi * c.cfo_hz * @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(c.rate()));
                 value = value.mul(.init(@cos(phase), @sin(phase)));
             }
             const pair = bytes[i * 8 ..][0..8];
@@ -226,6 +235,15 @@ const fixture_sha256 = [1 + 3 * captures.len]struct { path: []const u8, hex: *co
     .{ .path = "fixtures/independent/pci502_ssb_idx400/capture.json", .hex = "a76581c0716a2e377433c76f26794a35deda1a9a973c1f689eb8aadc72b18dee" },
     .{ .path = "fixtures/independent/pci502_ssb_idx400/samples.cf32", .hex = "94cb921edd5788438812bdff48a16e8245021d3306c38256c25eee1a78ae60fb" },
     .{ .path = "fixtures/independent/pci502_ssb_idx400/truth.json", .hex = "2eb0fa531a51d43fa13775f1c324ad0aab0915a58d4c6b54f814b3605ccc1035" },
+    .{ .path = "fixtures/independent/pci127_30khz_ssb_idx4096/capture.json", .hex = "073530e90705b4a047bcf16d02a4f708c8c037c916831b75246fc4f84641024f" },
+    .{ .path = "fixtures/independent/pci127_30khz_ssb_idx4096/samples.cf32", .hex = "93d38e39ad23e0e7a79ccac50cb4bdce6896be209f94bfcd0044c8aa95079022" },
+    .{ .path = "fixtures/independent/pci127_30khz_ssb_idx4096/truth.json", .hex = "1b1fee245ad351fc6204a7cfcd9ec6afc69782417bce3e388349a291af8c62d4" },
+    .{ .path = "fixtures/independent/pci502_30khz_ssb_cfo_neg15000_idx400/capture.json", .hex = "21e37339e146a0cc0c06461cd4b38c367afdc4a589631924ab7c0aa26988a651" },
+    .{ .path = "fixtures/independent/pci502_30khz_ssb_cfo_neg15000_idx400/samples.cf32", .hex = "4ed6788df3b13294a0fcd5d6871b9cae0fa986abb2e8815a1e1d684e83b01f9e" },
+    .{ .path = "fixtures/independent/pci502_30khz_ssb_cfo_neg15000_idx400/truth.json", .hex = "26b3e71980a9e5365f5db087b647e52063c50cf4e084fc1cd73722828cb2685f" },
+    .{ .path = "fixtures/independent/pci793_30khz_ssb_cfo_pos7500_idx4096/capture.json", .hex = "073530e90705b4a047bcf16d02a4f708c8c037c916831b75246fc4f84641024f" },
+    .{ .path = "fixtures/independent/pci793_30khz_ssb_cfo_pos7500_idx4096/samples.cf32", .hex = "32ac1ab8c74922cf83987a1f64a2dcaf727911b52c8595ed59a841bc971a3972" },
+    .{ .path = "fixtures/independent/pci793_30khz_ssb_cfo_pos7500_idx4096/truth.json", .hex = "0302a1d2c7c35e6970412ad9d290ca5dbfcb8cb73b94f051b8ed38eb5c9b9c68" },
     .{ .path = "fixtures/reference/sync_vectors.json", .hex = "5e21f298cf82b1883766b6b5e9dc178d19624bf983b66e2de8280f7165fd9d81" },
 };
 
@@ -318,9 +336,9 @@ pub fn main(init: std.process.Init) !void {
         const dir = try std.fmt.allocPrint(arena, "fixtures/independent/{s}/", .{c.name});
         try output.json(try std.mem.concat(arena, u8, &.{ dir, "capture.json" }), .{
             .schema_version = 3,
-            .profile = "fr1-15khz-7p68msps-case-a",
+            .profile = if (c.case_c) "fr1-30khz-15p36msps-case-c" else "fr1-15khz-7p68msps-case-a",
             .sample_format = "cf32_le",
-            .sample_rate_hz = 7_680_000,
+            .sample_rate_hz = c.rate(),
             .sample_count = c.count,
             .iq_file = "samples.cf32",
         });

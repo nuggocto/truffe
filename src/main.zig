@@ -38,6 +38,7 @@ const usage_text =
     \\  compare TRUTH DETECTION   Evaluate a JSON detection report against truth.json
     \\
     \\Generation options
+    \\  --profile 15khz|30khz             SSB spacing or full profile name (15khz)
     \\  --kind pss|pss_sss|ssb|silence|impulse|tone|noise   Default pss
     \\  --samples COUNT                   Default 8192
     \\  --start INDEX                     Useful PSS start or impulse index (4096)
@@ -45,7 +46,7 @@ const usage_text =
     \\  --n-id-1 ID                       SSS identity 0..335 (42)
     \\  --beta-pss 1|sqrt2                PSS amplitude factor (1)
     \\  --gain-re REAL --gain-im IMAG     Burst gain (0.5 + 0.25j)
-    \\  --tone-bin BIN                    Signed 15 kHz bin (1)
+    \\  --tone-bin BIN                    Signed subcarrier bin (1)
     \\  --cfo-hz HZ                       Burst frequency offset (0)
     \\  --snr-db DB                       Add noise relative to useful PSS power
     \\  --tap DELAY:RE,IM                 Channel tap in samples, up to 16 taps
@@ -62,6 +63,7 @@ const usage_text =
 
 const Options = struct {
     format: manifest.Format = .json,
+    profile: truffe.Profile = truffe.Profile.fr1_15khz_case_a,
     count: usize = 8192,
     kind: Kind = .pss,
     start: ?usize = null,
@@ -96,6 +98,8 @@ const Options = struct {
                 options.timing_tolerance = try std.fmt.parseInt(usize, value, 10);
             } else if (command != .generate) {
                 return error.UnknownOption;
+            } else if (eql(u8, key, "--profile")) {
+                options.profile = truffe.Profile.parseCli(value) orelse return error.UnsupportedProfile;
             } else if (eql(u8, key, "--kind")) {
                 options.kind = std.meta.stringToEnum(Kind, value) orelse return error.InvalidKind;
             } else if (eql(u8, key, "--samples")) {
@@ -157,6 +161,7 @@ const Options = struct {
     fn waveform(self: *const Options) truffe.generator.Waveform {
         return switch (self.kind) {
             inline .pss, .pss_sss, .ssb => |kind| @unionInit(truffe.generator.Waveform, @tagName(kind), .{
+                .profile = self.profile,
                 .pss_useful_start = self.start orelse 4096,
                 .n_id_2 = self.n_id_2 orelse 1,
                 .n_id_1 = self.n_id_1 orelse 42,
@@ -187,11 +192,11 @@ fn inspect(arena: Allocator, io: Io, path: []const u8) !manifest.Inspection {
         try truffe.iq.readSamples(capture.file, io, accumulator.count, chunk);
         accumulator.add(chunk);
     }
-    return accumulator.finish();
+    return accumulator.finishForProfile(capture.profile);
 }
 
 fn generate(arena: Allocator, io: Io, path: []const u8, options: Options) !manifest.CaptureManifest {
-    const capture = manifest.CaptureManifest.init(options.count);
+    const capture = manifest.CaptureManifest.initForProfile(options.profile, options.count);
     try capture.validate();
     const waveform = options.waveform();
     const samples = try arena.alloc(truffe.Complex, options.count);
@@ -233,7 +238,7 @@ fn run(arena: Allocator, io: Io, stdout: *Io.Writer, command: Command, paths: []
         .generate => try manifest.writeReport(stdout, options.format, try generate(arena, io, paths[0], options)),
         .inspect => try manifest.writeReport(stdout, options.format, try inspect(arena, io, paths[0])),
         .detect => {
-            const samples = try truffe.capture_io.loadSamples(arena, io, paths[0]);
+            const capture = try truffe.capture_io.loadCapture(arena, io, paths[0]);
             const templates = try arena.create(truffe.nr_sync.PssTemplates);
             templates.init();
             const correlator = try arena.create(detector.FftCorrelator);
@@ -242,8 +247,8 @@ fn run(arena: Allocator, io: Io, stdout: *Io.Writer, command: Command, paths: []
             var out: [detector.max_candidates]detector.Candidate = undefined;
             const report: manifest.DetectionReport = .{
                 .schema_version = manifest.schema_version,
-                .sample_count = samples.len,
-                .candidates = detector.detect(samples, correlator, workspace, &out),
+                .sample_count = capture.samples.len,
+                .candidates = detector.searchWithProfile(capture.profile, capture.samples, correlator, workspace, &out).candidates,
             };
             try manifest.writeReport(stdout, options.format, report);
         },

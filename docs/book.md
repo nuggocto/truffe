@@ -4,8 +4,8 @@ Truffe finds the first useful sample of a 5G NR primary synchronization
 signal (PSS) in an offline I/Q capture. It uses the secondary synchronization
 signal (SSS) to recover a candidate physical cell identity (PCI) when the
 evidence is strong enough. The receiver searches for carrier-frequency offset
-(CFO) between −7,500 and +7,500 Hz. It has no channel equalizer. Cells can
-reuse a PCI.
+(CFO) over ±7,500 Hz at 15 kHz subcarrier spacing or ±15,000 Hz at 30 kHz.
+It has no channel equalizer. Cells can reuse a PCI.
 
 ## Architecture
 
@@ -46,8 +46,9 @@ The design records explain [global peak selection](decisions/0001-global-peak-se
 [CFO and calibration](decisions/0003-cfo-search-and-calibrated-thresholds.md),
 [linear FFT correlation](decisions/0004-fft-correlation.md),
 [SDR preprocessing](decisions/0005-real-capture-preprocessing.md),
-[the optional terminal](decisions/0006-optional-vaxis-tui.md) and
-[release evidence](decisions/0007-reproducible-release-evidence.md).
+[the optional terminal](decisions/0006-optional-vaxis-tui.md),
+[release evidence](decisions/0007-reproducible-release-evidence.md) and
+[shared PSS templates](decisions/0008-second-profile-30khz-case-c.md).
 
 ## Toolchain and workflow
 
@@ -65,6 +66,7 @@ zig build fixtures:check   # check stored fixture bytes without writing
 zig build fixtures         # regenerate reference vectors and captures
 zig build eval -Doptimize=safe  # run the seeded 5 ms study
 zig build eval:20ms -Doptimize=safe  # run the seeded 20 ms study
+zig build eval:30khz -Doptimize=safe # run 20 ms at 15.36 MS/s
 zig build plots -Doptimize=safe       # regenerate docs/plots/*.svg
 zig build plots:check -Doptimize=safe # compare all SVGs without writing
 zig build bench -Doptimize=safe      # profile with safety checks
@@ -165,22 +167,36 @@ variable timings. It defaults to the final result at 110 × 32. Use `--tick`
 for a specific frame, for example 12 for scanning, 25 for coarse CFO or 40 for
 SSS. Set `--cols` and `--rows` to change the size.
 
-## Pinned standards and waveform profile
+## Pinned standards and waveform profiles
 
 Truffe targets **3GPP TS 38.211** and **3GPP TS 38.213 Release 17 (v17.11.0)**.
 When an external generator or library disagrees with the 3GPP text, TS 38.211
 and TS 38.213 take precedence.
 
-Initial declared profile (`fr1-15khz-7p68msps-case-a`):
+Select the FR1 waveform with `--profile` on `generate` or `convert`.
+Both accept the short spelling or the full name and default to `15khz`.
+The manifest requires the full name and matching sample rate. The CLI
+and terminal receiver read both from `capture.json`.
 
-| Parameter | Value |
+| Parameter | Case A | Case C |
+| --- | --- | --- |
+| CLI alias | `15khz` | `30khz` |
+| Manifest name | `fr1-15khz-7p68msps-case-a` | `fr1-30khz-15p36msps-case-c` |
+| Subcarrier spacing (SCS) | 15 kHz | 30 kHz |
+| Sample rate (Fs) | 7.68 MS/s | 15.36 MS/s |
+| Normal CP, long | 40 samples on symbols 0 and 7 | 44 samples on symbol 0 |
+| Normal CP, short | 36 samples | 36 samples |
+| 14-symbol slot | 7,680 samples (1 ms) | 7,680 samples (0.500 ms) |
+| Coarse CFO | ±7,500 Hz in 2,500 Hz steps | ±15,000 Hz in 5,000 Hz steps |
+
+For Case C, `(512 + 44) + 13 × (512 + 36) = 7,680`. Slot symbol 7 has
+a short prefix and the next long prefix is at symbol 14. The generator
+starts both profiles' first block at slot symbol 2. All four symbols use
+short prefixes.
+
+| Shared parameter | Value |
 | --- | --- |
-| Frequency range | FR1 |
-| Subcarrier spacing (SCS) | 15 kHz |
-| Sample rate | 7.68 MS/s |
-| FFT size | 512 (`7,680,000 / 512 = 15,000 Hz`) |
-| Normal cyclic prefix | 40 samples on slot symbols 0 and 7; 36 samples on all other symbols |
-| SSB pattern | Case A (first SSB symbol at slot symbol 2 or 8) |
+| FFT size | 512 (`Fs / SCS`) |
 | SSB span | 240 subcarriers x 4 OFDM symbols |
 | PSS / SSS placement | 127 elements on SSB-local subcarriers `56..182`, PSS in symbol 0, SSS in symbol 2 |
 | PSS-to-SSS useful-start offset | 1,096 samples (`512 + 36 + 512 + 36`) |
@@ -238,7 +254,7 @@ A pair leaves the intervening symbol empty. A complete block occupies 2,192
 samples starting 36 samples before `--start`, including four short prefixes.
 
 For an impulse, `--start` gives the sample index. A unit complex tone uses a
-signed 15 kHz bin, defaulting to 1. Options follow the path arguments.
+signed bin in units of SCS, defaulting to 1. Options follow the path arguments.
 All four commands write JSON to stdout by default and accept `--format csv`.
 Save JSON for `compare`.
 Use `--help` for syntax and `--version` for the package and standards editions.
@@ -257,7 +273,7 @@ including gain, PSS boost and prefixes. It then applies these operations in orde
    copies of the input. The causal filter walks backwards to preserve unread
    inputs. Samples outside the capture are zero and the tail is truncated.
    Tap power must be positive. Omitting taps leaves the channel flat.
-2. `--cfo-hz f` multiplies sample `i` by `exp(+j 2π f i / 7680000)` from the
+2. `--cfo-hz f` multiplies sample `i` by `exp(+j 2π f i / Fs)` from the
    start of the capture. The default is zero.
 3. `--snr-db S` adds circular complex white Gaussian noise to every sample.
    Omitting it leaves the burst noiseless. With nonzero gain `g` and PSS scale `β`,
@@ -350,8 +366,9 @@ Scores must be finite and lie in [0, 1]. Each runner-up score must be at
 most the winning score. The two identities in a scored pair must differ.
 Candidates must be spaced at least 512 samples apart, and every status must
 match the PSS/SSS thresholds, 2x margins and 1,608-sample lookahead geometry.
-The coarse CFO must belong to the seven-point grid. The refined estimate
-must be finite and within 15,000 Hz of that hypothesis.
+Schema 3 detection reports omit the capture profile. For each candidate,
+one supported grid must contain the coarse CFO and allow the refinement.
+The refined CFO must be finite and within one SCS of the coarse value.
 
 `compare` requires equal sample counts and evaluates candidates independently
 of their order. It accepts at most one match. Timing is exact by default.
@@ -385,7 +402,7 @@ for SSB-local `k`. Sequence elements 0, 63, 64 and 126 land at array indexes
 
 Each PSS template holds the 512 useful samples. Parseval gives energy
 `127 / 512` before gain. The generator copies the last 36 useful samples
-immediately before the useful start for the Case-A occasion. For a useful
+immediately before the useful start for either profile. For a useful
 start of 4096 the prefix spans 4060 through 4095. The detector searches
 every complete 512-sample window, including the last possible start.
 Captures shorter than a symbol yield no candidates.
@@ -406,8 +423,9 @@ The study reports these as `fallback_windows`. Routine rescoring of the
 selected peaks is separate. See the [FFT decision](decisions/0004-fft-correlation.md)
 for the scaling, error tolerances and proof of the 7,162-entry retention bound.
 
-Each of three PSS identities has seven pre-rotated conjugates at
-−7500, −5000, −2500, 0, +2500, +5000 and +7500 Hz. At an offset, equal
+Each of three PSS identities has seven pre-rotated conjugates. The grid
+step is `SCS / 6`, or 1/3072 cycles per sample for both profiles. The
+receiver shares the time-domain and FFT templates. At an offset, equal
 scores favor the lower grid index, then the lower identity. The competing
 score is the strongest *other identity across the whole grid*. A second
 frequency for the same identity cannot disqualify a mid-grid signal.
@@ -418,14 +436,14 @@ See [the peak selection decision](decisions/0001-global-peak-selection.md).
 
 Each selected peak gets a fine CFO estimate. Correlate each half of the
 useful PSS against the winning template to obtain `c0` and `c1`. Add
-`arg(c1 × conj(c0)) × 7680000 / (2π × 256)` Hz to the coarse hypothesis.
+`arg(c1 × conj(c0)) × Fs / (2π × 256)` Hz to the coarse hypothesis.
 Derotate by that estimate and repeat with the unrotated reference to reduce
 bias from uneven energy in the halves. A zero or non-finite product or an
 estimate outside the pull-in interval leaves the coarse value in place.
 
 Only PSS peaks scoring at least twice their runner-up go on to SSS.
 Starting 1,096 samples after each useful PSS start, the receiver multiplies
-sample `k` of the 512-sample SSS window by `exp(−j 2π cfo_hz k / 7680000)`.
+sample `k` of the 512-sample SSS window by `exp(−j 2π cfo_hz k / Fs)`.
 It transforms the corrected window and collects the 127 sync bins
 in order, 448..511 then 0..62. It sums energy only over these bins so PBCH
 sidebands cannot pass the energy gate. The minimum is `5.12e-10`, equivalent
@@ -617,9 +635,9 @@ in the table.
 `mise run eval:20ms` uses Zig 0.17.1 in `safe` mode on x86_64 Linux.
 The study passes 153,600 complex `f64` samples to the detector, giving
 153,089 complete windows per capture. The FFT search used zero fallback
-windows across 402 captures. The same runner accepts `--profile 5ms`
-(default) or `--profile 20ms` after `zig build eval -Doptimize=safe --`.
-The longer profile has separate seeds and omits the paired multipath study.
+windows across 402 captures. After `zig build eval -Doptimize=safe --`,
+choose `--profile 5ms` (default), `--profile 20ms` or `--profile 30khz`.
+The two 20 ms studies use separate seeds and omit the paired multipath study.
 
 ### Calibration and noise
 
@@ -663,6 +681,36 @@ All 154 matches had exact timing. Different seeds and burst positions
 prevent attributing the higher −8 dB hit count to capture length alone.
 
 ![PCI recovery and CFO error for the two held-out sweeps. No frequency estimates enter the plot at −10 dB because neither search found a match.](plots/quality.svg)
+
+## Case C recovery at 30 kHz
+
+`zig build eval:30khz -Doptimize=safe` used 307,200 samples per 20 ms
+capture, the same gates and a two-sample timing tolerance. Each SNR had
+three trials at each of −15,000, −7,500, −2,500, 0, +2,500, +7,500 and
++15,000 Hz. Calibration used seeds 60000–60049 for noise, 60100–60120
+for PSS alone and 60200–60241 for complete blocks. The 21 PSS-only
+captures produced no invented PCIs.
+
+The held-out sweep (61100–61288) recovered **151/189** PCIs with exact
+timing, 38 misses, zero wrong PCIs, zero false alarms and no ambiguous
+results. All 147 captures at −6 dB and above matched. There were no
+fallback windows in the 402 searches.
+
+| SNR (dB) | Matches | Split-half CFO RMSE (Hz) | Prefix CFO RMSE (Hz) |
+| ---: | ---: | ---: | ---: |
+| −10 | 0/21 | n/a | n/a |
+| −8 | 4/21 | 1497.91 | 3281.30 |
+| −6 | 21/21 | 1061.34 | 2884.50 |
+| −4 | 21/21 | 818.69 | 2315.53 |
+| −2 | 21/21 | 806.66 | 1225.38 |
+| 0 | 21/21 | 554.80 | 1135.67 |
+| 3 | 21/21 | 462.78 | 688.46 |
+| 6 | 21/21 | 413.21 | 538.54 |
+| 10 | 21/21 | 172.71 | 174.77 |
+
+Held-out noise (61000–61099) gave **0 false alarms in 100 captures**.
+The minimum, median and maximum of the strongest PSS scores were
+0.025664, 0.030049 and 0.038043. This sample cannot exclude rare alarms.
 
 ## Release profiling
 
@@ -731,6 +779,28 @@ of coarse CFO mixing during search. Linux peak RSS for the whole profiler
 was 11,696 KiB in `safe` and 8,248 KiB in `fast`. The process also keeps
 the direct scratch array, both FFT banks and the encoded capture.
 
+### Case C timing at 30 kHz
+
+`zig build bench -Doptimize=safe -- --profile 30khz` used Zig 0.17.1
+on an Intel Core Ultra 9 288V (native x86_64 Linux, four lanes), with
+the same allocator, build defaults and trial counts as above. Each
+307,200-sample buffer spans 20 ms. Seed 41027 gave one noise capture
+and one PCI 127 block at index 153600, +3 dB SNR and +7,500 Hz CFO.
+The table reports medians and wall-time interquartile ranges in ms.
+
+| Input | Search | Wall | CPU | Wall IQR | MS/s |
+| --- | --- | ---: | ---: | ---: | ---: |
+| SSB | Direct | 2204.930269 | 2199.091534 | 0.393021 | 0.1393 |
+| SSB | Scalar FFT | 59.195940 | 59.033778 | 0.075231 | 5.1895 |
+| SSB | SIMD FFT | 26.805559 | 26.730338 | 0.031675 | 11.4603 |
+| Noise | Direct | 2204.957421 | 2199.390251 | 0.091647 | 0.1393 |
+| Noise | Scalar FFT | 59.120053 | 58.952465 | 0.063437 | 5.1962 |
+| Noise | SIMD FFT | 26.706115 | 26.638811 | 0.039267 | 11.5030 |
+
+Both FFT paths matched the direct oracle with zero fallback windows.
+SIMD processed 0.7461× real time for the SSB and 0.7489× for noise.
+Peak RSS was 20,588 KiB for the whole benchmark.
+
 ## Independent fixtures
 
 `tools/generate_independent_fixtures.zig` imports only `std`. It generates
@@ -744,11 +814,11 @@ and a set bit denotes -1. No upstream implementation is bundled.
 `fixtures/reference/sync_vectors.json` holds all three PSS vectors and SSS
 vectors for PCIs 0, 127 and 1007. The tool sums occupied carriers at signed
 frequencies directly and copies the last 36 useful samples into each prefix.
-`zig build fixtures:check` verifies the SHA-256 digest of each of the 31
+`zig build fixtures:check` verifies the SHA-256 digest of each of the 40
 files as well as comparing regenerated bytes. The table covers the sign
-vectors and all ten sets of capture metadata, sample bytes and truth.
+vectors and all thirteen sets of capture metadata, sample bytes and truth.
 
-The six full blocks follow [TS 38.211 sections 5.2.1, 7.3.3, 7.4.1.4 and 7.4.3](https://www.etsi.org/deliver/etsi_ts/138200_138299/138211/17.11.00_60/ts_138211v171100p.pdf).
+The nine full blocks follow [TS 38.211 sections 5.2.1, 7.3.3, 7.4.1.4 and 7.4.3](https://www.etsi.org/deliver/etsi_ts/138200_138299/138211/17.11.00_60/ts_138211v171100p.pdf).
 They use SSB index zero and half-frame zero. Symbols 1 and 3 use all 240
 subcarriers. Symbol 2 carries PBCH on 0..47 and 192..239 alongside SSS.
 The DM-RS comb occupies 144 resource elements at `k = 4m + (PCI mod 4)`.
@@ -779,8 +849,15 @@ component.
 | `pci127_ssb_cfo_pos3750_idx4096` | `candidate_pci` | 0.5 + 0.25j | 1 | 8192 |
 | `pci502_ssb_cfo_neg7500_idx400` | `candidate_pci` | 0.6 - 0.3j | √2 | 3072 |
 
-The last two recordings rotate the direct carrier sums at +3,750 and
-−7,500 Hz respectively, including each prefix at its own sample position.
+The three Case C captures below use 15,360,000 Hz. Every nonzero offset
+rotates the direct carrier sums including each prefix at its own sample
+position. PCI 793 exercises a half-step CFO and PCI 502 the negative edge.
+
+| Directory | PCI | Gain | PSS scale | Samples |
+| --- | ---: | --- | --- | ---: |
+| `pci127_30khz_ssb_idx4096` | 127 | 0.5 + 0.25j | 1 | 8192 |
+| `pci793_30khz_ssb_cfo_pos7500_idx4096` | 793 | 0.5 + 0.25j | 1 | 8192 |
+| `pci502_30khz_ssb_cfo_neg15000_idx400` | 502 | 0.6 - 0.3j | √2 | 4096 |
 
 `zig build test` verifies every fixture byte, runs a noiseless detector sweep
 over all 1,008 PCIs and drives the CLI in temporary directories. The CLI
@@ -790,12 +867,11 @@ evidence, negative signals, malformed files and report formats.
 
 ## Real SDR recordings
 
-The unchanged detector found PCI 1007 twice in Golden Sniffer's 50 ms
-recording and PCI 1 on 14 occasions in Benjamin Menkuec's recording.
-Both exercise the FR1 15 kHz profile with real SDR samples. Neither source
-confirms outdoor antenna reception from a commercial tower. These runs
-establish repeatable synchronization on the published files. The propagation
-path and the identity of any network operator remain unverified.
+The two outdoor n78 recordings from Murcia each yielded a pair of strong
+Case C candidates 20 ms apart. At 15 kHz, the detector found PCI 1007
+twice in Golden Sniffer's 50 ms recording and PCI 1 on 14 occasions in
+Benjamin Menkuec's recording. Those two sources leave the propagation
+path unconfirmed.
 
 ### Conversion contract
 
@@ -817,12 +893,96 @@ Each little-endian pair is I followed by Q. It scales signed `ci16_le` by
   For slice-relative index `n`, multiply by `exp(−j 2π shift_hz n / rate_hz)`.
   The oscillator restarts at the computed phase every 64 KiB of input.
   Zero shift skips mixing.
-- The rate must be `D × 7,680,000` Hz for integer `D` in 1..16. At D = 1
+- The input rate must be `D × Fs` for integer `D` in 1..16. The default
+  target is 7,680,000 Hz. Use `--profile 30khz` for 15,360,000 Hz. At D = 1
   the converter skips filtering. Otherwise it applies a centered
-  Blackman-windowed sinc and keeps every Dth sample. Output length is
+  Blackman-windowed sinc with `22 × D + 1` taps and keeps every Dth sample.
+  The cutoff is 2.82 MHz for Case A or 5.64 MHz for Case C, midway between
+  the SSB edge and output Nyquist. Output length is
   `ceil(length / D)`. Output index `k` corresponds to `start + k × D`.
   See the [preprocessing decision](decisions/0005-real-capture-preprocessing.md)
   for filter design and boundary handling.
+
+### Outdoor n78 recordings in Murcia
+
+Daniel Estévez, Luis Bernal-Escobedo and the Gaia laboratory, ANTS
+research group at Universidad de Murcia published the
+[Orange](https://doi.org/10.5281/zenodo.15966485) and
+[Vodafone](https://doi.org/10.5281/zenodo.15966589) recordings under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). They used
+a USRP N310 with outdoor Panorama LPB-7-27-NJ antennas. The operator
+names come from the recording metadata. A PCI alone cannot identify
+the network.
+
+We took the first 25 ms of channel 0 from each file. Bytes 0–12,287,999
+contain 3,072,000 complex `ci16_le` samples at 122.88 MS/s. After mixing
+to the declared SS reference and decimating by eight with a 177-tap
+filter, `inspect` reported 384,000 samples at 15.36 MS/s for each file.
+
+| Recording | Center (MHz) | GSCN | SS reference (MHz) | Shift (Hz) | Energy | Peak magnitude |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Orange | 3650 | 7923 | 3610.56 | −39440000 | 10.913991638965733 | 0.06630647749916732 |
+| Vodafone | 3750 | 8003 | 3725.76 | −24240000 | 0.4280272326312245 | 0.01657714045352092 |
+
+The two highest PSS scores in each recording belong to the same PCI,
+exactly **307,200 samples (20.000 ms)** apart. Orange gave PCI 793
+at 31249 and 338449. Vodafone gave PCI 690 at 1967 and 309167.
+Orange also repeated PCI 793 at 23569 and 330769 and PCI 794 at 20280
+and 327480 with the same interval.
+
+These are all eight retained candidates per capture, sorted by zero-based
+useful PSS start. All had status `candidate_pci` and coarse CFO 0 Hz.
+The reported CFO is the refined estimate. The eight-peak limit can omit
+other occasions. A single peak does not establish a repetition period.
+
+| Recording | PCI | Start | CFO (Hz) | PSS score | SSS score |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Orange | 794 | 20280 | -369.3374840727892 | 0.46351205699054154 | 0.37024886274366914 |
+| Orange | 793 | 23569 | 660.7562726063081 | 0.49758139957403724 | 0.4252310589008542 |
+| Orange | 793 | 31249 | 307.5066164760743 | 0.8975358311553313 | 0.915880035020898 |
+| Orange | 794 | 327480 | -300.09861838596123 | 0.472772421941106 | 0.36929599920383055 |
+| Orange | 793 | 330769 | 1046.3055016611982 | 0.4813557264338926 | 0.3897931952751078 |
+| Orange | 793 | 335161 | 376.0282315171225 | 0.4683861987489511 | 0.5050082013730541 |
+| Orange | 793 | 338449 | 190.46556369217518 | 0.9235426133110778 | 0.9117509398361168 |
+| Orange | 793 | 342840 | 607.5492270483799 | 0.566738620500301 | 0.4799055910256411 |
+| Vodafone | 690 | 1967 | -70.29030770440538 | 0.7876989851109839 | 0.7121793026531803 |
+| Vodafone | 690 | 286133 | 121.01074069481487 | 0.20841859045455366 | 0.20241748334090826 |
+| Vodafone | 690 | 289418 | 1327.1208337533042 | 0.4200991909478505 | 0.4090429260259396 |
+| Vodafone | 716 | 294145 | 1.6326633362896394 | 0.15542425042120656 | 0.252877824804287 |
+| Vodafone | 691 | 297101 | -573.6533172257691 | 0.2899467110384019 | 0.21024954368170906 |
+| Vodafone | 690 | 301488 | -131.11981989849622 | 0.5583469915802429 | 0.6092670884086564 |
+| Vodafone | 546 | 305059 | 2431.36712000253 | 0.20031268925976656 | 0.2815544510191865 |
+| Vodafone | 690 | 309167 | 490.64032891682103 | 0.7314838338190839 | 0.713052807875217 |
+
+Run this Bash block from the repository root. It verifies the hashes
+before conversion and deletes both slices and the converted files on exit.
+
+```bash
+(
+  set -euo pipefail
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  zig build -Doptimize=safe
+
+  receive_n78() {
+    local operator=$1 record=$2 shift_hz=$3 digest=$4
+    local file="n78_${operator}_2025-07-15_ch0.sigmf-data"
+    local raw="$work/$file" out="$work/$operator"
+    curl -fsSL --range 0-12287999 --max-filesize 12288000 \
+      "https://zenodo.org/api/records/$record/files/$file/content" -o "$raw"
+    printf '%s  %s\n' "$digest" "$raw" | sha256sum -c -
+    zig build convert -Doptimize=safe -- "$raw" "$out" \
+      --profile 30khz --format ci16_le --rate-hz 122880000 --shift-hz "$shift_hz"
+    zig-out/bin/truffe inspect "$out/capture.json"
+    zig-out/bin/truffe detect "$out/capture.json"
+  }
+
+  receive_n78 Orange 15966485 -39440000 \
+    e7130c00cee9f706e9d179465b40550759cbd76c210bdde5ba7f0fee4e64d5d4
+  receive_n78 Vodafone 15966589 -24240000 \
+    ce88ed5de3afd1ee131203a445d4f13dc5b903b2a25ef6a64e9c4f6db3bb3857
+)
+```
 
 ### Golden Sniffer
 
@@ -1011,7 +1171,7 @@ and seeds. They do not attribute any particular impairment to either file.
   The invalid-noise unit test and CLI option test expect `InvalidSnr`.
 - Noise-only captures rarely reached SSS, leaving its noise threshold
   untested. The evaluator now injects PSS alone into noise on disjoint
-  seeds. Both `eval` profiles check for invented PCIs. Seeds 1100–1120
+  seeds. All `eval` profiles check for invented PCIs. Seeds 1100–1120
   produced 21 PSS hits, a maximum SSS score of 0.0670 and no PCI.
 - Checking only PSS identity 1 suggested over 2× headroom above the clean
   pre-prefix sidelobe. Identity 2 reaches 0.07782, so the ratio is 1.93×.

@@ -1,7 +1,6 @@
 const std = @import("std");
 const nr = @import("truffe");
 const detector = nr.pss_detector;
-const profile = nr.Profile.fr1_15khz_case_a;
 const scenarios = @import("scenarios.zig");
 const Scenario = scenarios.Scenario;
 
@@ -21,6 +20,7 @@ pub const Trace = struct {
 };
 
 pub const Evidence = struct {
+    profile: nr.Profile = nr.Profile.fr1_15khz_case_a,
     sample_count: usize,
     trace: Trace,
     peaks: [detector.max_candidates]detector.Candidate = undefined,
@@ -40,6 +40,10 @@ pub const Evidence = struct {
 
     pub fn best(self: *const Evidence) ?detector.Candidate {
         return if (self.count > 0) self.peaks[0] else null;
+    }
+
+    pub fn sampleRateMsps(self: *const Evidence) f64 {
+        return @as(f64, @floatFromInt(self.profile.sample_rate_hz)) / 1e6;
     }
 
     pub fn rate(self: *const Evidence) f64 {
@@ -78,12 +82,19 @@ pub const Receiver = struct {
     }
 
     pub fn search(self: *Receiver, io: std.Io, samples: []const nr.Complex) Evidence {
+        return self.searchCapture(io, .{ .profile = nr.Profile.fr1_15khz_case_a, .samples = samples });
+    }
+
+    pub fn searchCapture(self: *Receiver, io: std.Io, capture: nr.capture_io.Capture) Evidence {
+        const profile = capture.profile;
+        const samples = capture.samples;
         var e: Evidence = .{
+            .profile = profile,
             .sample_count = samples.len,
             .trace = .{ .windows = detector.windowCount(samples.len) },
         };
         const start = std.Io.Clock.awake.now(io);
-        const result = self.correlator.searchWithObserver(samples, &self.workspace, &e.peaks, &e.trace);
+        const result = self.correlator.searchProfileWithObserver(profile, samples, &self.workspace, &e.peaks, &e.trace);
         e.elapsed_ns = @floatFromInt(start.durationTo(std.Io.Clock.awake.now(io)).nanoseconds);
         e.count = result.candidates.len;
         e.max_score = result.max_score;
@@ -91,13 +102,13 @@ pub const Receiver = struct {
         const top = e.best() orelse return e;
         if (top.status == .ambiguous_pss) return e;
         const burst = samples[top.sample_index..];
-        const pss = burst[0..profile.fft_size];
+        const pss = burst[0..512];
         const peak = detector.scoreWindow(&self.templates, pss, top.sample_index) orelse unreachable;
         if (!detector.scoreWindowCoarseGrid(&self.templates, pss, top.n_id_2, &e.grid)) unreachable;
-        e.cfo = detector.traceCfo(pss, &self.templates, peak);
+        e.cfo = detector.traceCfoWithProfile(profile, pss, &self.templates, peak);
         if (top.status != .incomplete_window) {
-            const sss = burst[profile.sssUsefulOffsetSamples()..][0..profile.fft_size];
-            e.sss = detector.scoreSssSpectrum(sss, top.n_id_2, top.cfo_hz, &e.spectrum);
+            const sss = burst[profile.sssUsefulOffsetSamples()..][0..512];
+            e.sss = detector.scoreSssSpectrumWithProfile(profile, sss, top.n_id_2, top.cfo_hz, &e.spectrum);
         }
         return e;
     }

@@ -5,11 +5,19 @@ It locates the primary signal (PSS), estimates carrier-frequency offset
 (CFO) and uses the secondary signal (SSS) to recover a candidate physical
 cell identity (PCI). Cells can reuse a PCI. It cannot identify an operator.
 
-The receiver supports one FR1 Case A profile from 3GPP TS 38.211 and
-TS 38.213 Release 17, v17.11.0. It expects a centered SS/PBCH block (SSB),
-15 kHz spacing, normal cyclic prefixes and 7.68 MS/s. It searches seven
-CFOs from −7,500 to +7,500 Hz and refines each retained peak. It does no
-PBCH, MIB or SIB decoding, polar or LDPC coding, or live SDR streaming.
+The receiver supports two FR1 profiles from 3GPP TS 38.211 and TS 38.213
+Release 17, v17.11.0. Both expect a centered SS/PBCH block (SSB) and
+normal cyclic prefixes. The receiver searches seven CFOs and refines each
+retained peak. It does no PBCH, MIB or SIB decoding, polar or LDPC coding,
+or live SDR streaming.
+
+| SSB pattern | Spacing | Sample rate | CFO grid |
+| --- | ---: | ---: | ---: |
+| Case A (default) | 15 kHz | 7.68 MS/s | ±7,500 Hz |
+| Case C | 30 kHz | 15.36 MS/s | ±15,000 Hz |
+
+Use `--profile 30khz` with `generate` or `convert` for Case C.
+`inspect` and `detect` read the profile from `capture.json`.
 
 ![PSS peaks at sample 4096. Frequency refinement reaches +3750 Hz and SSS gives PCI 127.](docs/plots/correlation.svg)
 
@@ -47,7 +55,7 @@ the answer. Expect one match, zero timing error and no false alarms.
 )
 ```
 
-Run both seeded studies and the local benchmarks. `plots:check` reruns
+Run the seeded studies and the local benchmarks. `plots:check` reruns
 the plotted trials and checks all four SVGs byte for byte. It reads a
 [saved benchmark](docs/plots/benchmark_snapshot.zon) because timings vary
 by machine. Use `zig build plots -Doptimize=safe` to redraw them.
@@ -55,8 +63,10 @@ by machine. Use `zig build plots -Doptimize=safe` to redraw them.
 ```sh
 zig build eval -Doptimize=safe
 zig build eval:20ms -Doptimize=safe
+zig build eval:30khz -Doptimize=safe
 zig build plots:check -Doptimize=safe
 zig build bench -Doptimize=safe
+zig build bench -Doptimize=safe -- --profile 30khz
 zig build bench -Doptimize=fast
 ```
 
@@ -67,13 +77,14 @@ in a Linux terminal. This step fetches Vaxis. Select a scenario with
 ## How often did it find the right PCI?
 
 Each row covers nine signal-to-noise ratios (SNRs) and seven CFOs with
-three trials per pair. All hits had exact timing. Both studies missed all
+three trials per pair. All hits had exact timing. All three studies missed all
 21 signals at −10 dB and recovered all 147 at −6 dB and above.
 
-| Duration | PCI hits | At −8 dB | Misses | Wrong PCI | Noise false alarms |
+| Duration and spacing | PCI hits | At −8 dB | Misses | Wrong PCI | Noise false alarms |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 5 ms | 149/189 | 2/21 | 40 | 0 | 0/30 captures |
-| 20 ms | 154/189 | 7/21 | 35 | 0 | 0/100 captures |
+| 5 ms, 15 kHz | 149/189 | 2/21 | 40 | 0 | 0/30 captures |
+| 20 ms, 15 kHz | 154/189 | 7/21 | 35 | 0 | 0/100 captures |
+| 20 ms, 30 kHz | 151/189 | 4/21 | 38 | 0 | 0/100 captures |
 
 The noise trials cannot rule out rare false alarms. CFO errors cover
 matches only. At −8 dB the 5 ms estimate rests on just two captures.
@@ -86,11 +97,14 @@ matches only. At −8 dB the 5 ms estimate rests on just two captures.
 | --- | --- | ---: | --- |
 | Golden Sniffer | 50 ms at 23.04 MS/s | PCI 1007 | 2, 20 ms apart |
 | Menkuec / Estévez | 143.26 ms at 7.68 MS/s | PCI 1 | 14, about 10 ms apart |
+| Orange n78, Murcia | 25 ms at 122.88 MS/s | PCI 793 | Strongest pair 20 ms apart |
+| Vodafone n78, Murcia | 25 ms at 122.88 MS/s | PCI 690 | Strongest pair 20 ms apart |
 
 The receiver keeps up to eight candidates per search. Consecutive slices
-exposed all 14 occasions in the second file. Neither source confirms
-outdoor antenna reception from a commercial tower. The [capture
-instructions](docs/book.md#reproduce-the-measurements) include downloads,
+exposed all 14 occasions in the second file. The [outdoor n78
+measurements](docs/book.md#outdoor-n78-recordings-in-murcia) list every
+retained candidate and give commands to reproduce both 30 kHz results.
+The [15 kHz capture instructions](docs/book.md#reproduce-the-measurements) include downloads,
 checksums, frequency shifts and sample-rate conversion.
 
 ## CPU measurements
