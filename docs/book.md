@@ -326,16 +326,19 @@ bits. A second Gold sequence depends on PCI and SSB index. The resulting
    Interpolate complex channel estimates linearly in frequency, clamping
    the edges. Each full symbol and each side of the SSS gap in symbol 2
    gets its own estimate. This tolerates independent symbol phases.
-3. Estimate noise from second differences of the symbol 1 pilots. Multiply
-   each data bin by the conjugate channel and scale its real and imaginary
-   parts by `2√2 / σ²`. Undo the channel scrambling by changing signs and
-   add repeated log-likelihood ratios at their original Polar positions.
+3. Estimate noise from second differences of the symbol 1 and symbol 3
+   pilots, averaging both positive estimates or falling back to the
+   surviving estimate if one symbol is zeroed. Multiply each data bin by
+   the conjugate channel and scale its real and imaginary parts by
+   `2√2 / σ²`. Undo the channel scrambling by changing signs and add
+   repeated log-likelihood ratios at their original Polar positions.
 4. The CRC-aided successive cancellation list decoder keeps eight paths
    using min-sum metrics. Two fixed arrays hold parents and survivors.
    Check CRC-24C in metric order, reverse the payload scrambling and
-   interleaving, and require the MIB choice bit to be zero. For four SSBs,
-   the DM-RS index must equal `ssb_index + 4 × half_frame`. For eight, the
-   DM-RS index gives the SSB index directly.
+   interleaving, and require both the MIB choice bit and the two reserved
+   bits to be zero. For four SSBs, the DM-RS index must equal
+   `ssb_index + 4 × half_frame`. For eight, the DM-RS index gives the SSB
+   index directly.
 
 ### Synthetic channels and SNR
 
