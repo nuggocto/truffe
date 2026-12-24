@@ -29,7 +29,7 @@ fn calibrationSssStudy(study: *Study, w: *Writer, first_pss: u64, first_ssb: u64
     var invented_pci: usize = 0;
     var seed = first_pss;
     var idx: usize = 0;
-    for (cfos) |hz| {
+    for (study.profile.offsets()) |hz| {
         for (0..repeats) |_| {
             const t = try study.trialKind(seed, 3, hz, &.{}, .pss);
             seed += 1;
@@ -38,8 +38,8 @@ fn calibrationSssStudy(study: *Study, w: *Writer, first_pss: u64, first_ssb: u64
             invented_pci += rep.false_alarms;
             if (t.detection.candidates.len != 1) return error.UnexpectedCandidateCount;
             const c = t.detection.candidates[0];
-            const sss_start = c.sample_index + nr.Profile.fr1_15khz_case_a.sssUsefulOffsetSamples();
-            const raw = detector.scoreSss(study.samples[sss_start..][0..512], c.n_id_2, c.cfo_hz) orelse return error.MissingSss;
+            const sss_start = c.sample_index + study.profile.waveform().sssUsefulOffsetSamples();
+            const raw = detector.scoreSssSpectrumWithProfile(study.profile.waveform(), study.samples[sss_start..][0..512], c.n_id_2, c.cfo_hz, null) orelse return error.MissingSss;
             pss_only_scores[idx] = raw.best.score;
             pss_only_margins[idx] = raw.best.score / raw.second.score;
             idx += 1;
@@ -62,7 +62,7 @@ fn calibrationSssStudy(study: *Study, w: *Writer, first_pss: u64, first_ssb: u64
         var wrong: usize = 0;
         var scored: usize = 0;
         idx = 0;
-        for (cfos) |hz| {
+        for (study.profile.offsets()) |hz| {
             for (0..repeats) |_| {
                 const t = try study.trial(seed, snr, hz, &.{});
                 seed += 1;
@@ -95,7 +95,7 @@ fn sweep(study: *Study, w: *Writer) !void {
     const n = studies.trials_per_snr;
     const seed = study.profile.firstSeed();
     try w.print("SSB seeds {d}..{d}, tolerance 2 samples, {d} trials per CFO (Hz):", .{ seed, seed + studies.snrs.len * n - 1, repeats });
-    for (cfos) |hz| try w.print(" {d}", .{hz});
+    for (study.profile.offsets()) |hz| try w.print(" {d}", .{hz});
     try w.writeAll("\nSNR hits rate% miss wrong FA/cap ambiguous |dt|mean max CFO_RMSE max CP_RMSE hits_by_CFO\n");
     for (0..studies.snrs.len) |index| {
         const row = try studies.sweep(study, index);
@@ -155,9 +155,10 @@ pub fn main(init: std.process.Init) !void {
             try printNoise(w, try studies.noise(&study, 1000, 20));
             try calibrationSssStudy(&study, w, 1100, 1140);
         },
-        .@"20ms" => {
-            try printNoise(w, try studies.noise(&study, 20_000, 50));
-            try calibrationSssStudy(&study, w, 20_100, 20_200);
+        .@"20ms", .@"30khz" => {
+            const base = profile.firstSeed() - 1100;
+            try printNoise(w, try studies.noise(&study, base, 50));
+            try calibrationSssStudy(&study, w, base + 100, base + 200);
         },
     }
     try printNoise(w, try studies.heldOutNoise(&study));

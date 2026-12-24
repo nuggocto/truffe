@@ -1,7 +1,7 @@
 const std = @import("std");
 const nr = @import("root.zig");
 const detector = nr.pss_detector;
-const profile = nr.Profile.fr1_15khz_case_a;
+const default_profile = nr.Profile.fr1_15khz_case_a;
 const Writer = std.Io.Writer;
 
 pub const schema_version = 3;
@@ -31,6 +31,10 @@ pub const CaptureManifest = struct {
     iq_file: []const u8,
 
     pub fn init(count: usize) CaptureManifest {
+        return initForProfile(default_profile, count);
+    }
+
+    pub fn initForProfile(profile: nr.Profile, count: usize) CaptureManifest {
         return .{
             .schema_version = schema_version,
             .profile = profile.name,
@@ -42,14 +46,19 @@ pub const CaptureManifest = struct {
     }
 
     pub fn validate(self: CaptureManifest) !void {
+        _ = try self.validatedProfile();
+    }
+
+    pub fn validatedProfile(self: CaptureManifest) !nr.Profile {
         try validateHeader(self.schema_version, self.sample_count);
-        if (!std.mem.eql(u8, self.profile, profile.name)) return error.UnsupportedProfile;
+        const profile = nr.Profile.fromName(self.profile) orelse return error.UnsupportedProfile;
         if (!std.mem.eql(u8, self.sample_format, "cf32_le")) return error.UnsupportedSampleFormat;
         if (self.sample_rate_hz != profile.sample_rate_hz) return error.UnsupportedSampleRate;
 
         const name = self.iq_file;
         if (name.len == 0 or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..") or
             std.mem.findAny(u8, name, "/\\:\x00") != null) return error.InvalidIqFile;
+        return profile;
     }
 
     fn writeCsv(self: CaptureManifest, writer: *Writer) !void {
@@ -82,7 +91,7 @@ pub const TruthManifest = struct {
                 return error.InvalidTruth;
             if (e.n_id_1) |id| {
                 const pci = nr.computePci(id, e.n_id_2) catch return error.InvalidTruth;
-                if (e.pci != pci or self.sample_count - e.sample_index < profile.sssLookaheadSamples())
+                if (e.pci != pci or self.sample_count - e.sample_index < default_profile.sssLookaheadSamples())
                     return error.InvalidTruth;
             } else if (e.pci != null) return error.InvalidTruth;
         }
@@ -103,9 +112,12 @@ pub const DetectionReport = struct {
         try validateHeader(self.schema_version, self.sample_count);
         if (self.candidates.len > detector.max_candidates) return error.InvalidCandidate;
         for (self.candidates, 0..) |c, i| {
-            if (std.mem.findScalar(f64, &detector.coarse_cfo_grid, c.coarse_cfo_hz) == null or
-                !std.math.isFinite(c.cfo_hz) or @abs(c.cfo_hz - c.coarse_cfo_hz) > profile.subcarrier_spacing_hz)
-                return error.InvalidCandidate;
+            // Schema 3 reports omit the capture profile. Both CFO checks must fit the same grid.
+            for (nr.Profile.supported) |profile| {
+                if (std.mem.findScalar(f64, &profile.coarseCfoGrid(), c.coarse_cfo_hz) == null) continue;
+                if (@abs(c.cfo_hz - c.coarse_cfo_hz) <= @as(f64, @floatFromInt(profile.subcarrier_spacing_hz))) break;
+            } else return error.InvalidCandidate;
+
             if (c.sample_index >= detector.windowCount(self.sample_count) or
                 c.n_id_2 >= nr.n_id_2_count or c.competing_nid2 >= nr.n_id_2_count or c.n_id_2 == c.competing_nid2 or
                 !validScores(c.score, c.competing_nid2_score) or c.score < detector.min_score)
@@ -117,7 +129,7 @@ pub const DetectionReport = struct {
             }
 
             const pss_passes_margin = c.score >= detector.min_nid2_margin * c.competing_nid2_score;
-            const has_sss_window = self.sample_count - c.sample_index >= profile.sssLookaheadSamples();
+            const has_sss_window = self.sample_count - c.sample_index >= default_profile.sssLookaheadSamples();
             if (c.status == .ambiguous_pss) {
                 if (pss_passes_margin) return error.InvalidCandidate;
             } else if (!pss_passes_margin) return error.InvalidCandidate;
@@ -190,6 +202,10 @@ pub const Inspection = struct {
         }
 
         pub fn finish(self: Accumulator) Inspection {
+            return self.finishForProfile(default_profile);
+        }
+
+        pub fn finishForProfile(self: Accumulator, profile: nr.Profile) Inspection {
             return .{
                 .schema_version = schema_version,
                 .profile = profile.name,

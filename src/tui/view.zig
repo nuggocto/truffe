@@ -86,7 +86,7 @@ fn header(self: *View, win: Window, m: *const Model) void {
     const badge = self.fmt(" {s} ", .{m.status()});
     self.pill(win, 11, 0, badge, self.toneFor(m));
     if (m.paused) self.pill(win, @intCast(12 + badge.len), 0, " PAUSED ", p.warn);
-    const rate = if (self.snapshot) "7.68 MS/s · CF32 LE" else self.fmt("search {d:.2} ms · {d:.1} MS/s", .{ e.elapsed_ns / 1e6, e.rate() });
+    const rate = if (self.snapshot) self.fmt("{d:.2} MS/s · CF32 LE", .{e.sampleRateMsps()}) else self.fmt("search {d:.2} ms · {d:.1} MS/s", .{ e.elapsed_ns / 1e6, e.rate() });
     const right = win.width -| win.gwidth(rate) -| 1;
     if (right > badge.len + @as(usize, if (m.paused) 21 else 12)) self.label(win, right, 0, rate, p.corr);
     if (m.show_truth) {
@@ -94,7 +94,7 @@ fn header(self: *View, win: Window, m: *const Model) void {
     } else {
         const title = if (m.scenario) |s| self.fmt("{d}/6  {s}", .{ @backingInt(s), if (m.stage() == .decision) s.title() else "Synthetic capture" }) else "External capture";
         self.label(win, 1, 1, title, p.text);
-        const info = self.fmt("{d} samples · FR1 / 15 kHz", .{e.sample_count});
+        const info = self.fmt("{d} samples · FR1 / {d} kHz", .{ e.sample_count, e.profile.subcarrier_spacing_hz / 1000 });
         const x = win.width -| win.gwidth(info) -| 1;
         if (x > win.gwidth(title) + 1) self.label(win, x, 1, info, p.text);
     }
@@ -245,7 +245,7 @@ fn cfo(self: *View, area: Window, m: *const Model) void {
     const width = if (tall) win.width else win.width / 2;
     const length = width - @as(u16, if (wide) 15 else 7);
     const visible: usize = if (stage == .coarse) @intCast(m.tick - 22) else e.grid.len;
-    for (detector.coarse_cfo_grid, e.grid, 0..) |hz, value, i| {
+    for (e.profile.coarseCfoGrid(), e.grid, 0..) |hz, value, i| {
         const x: u16 = if (tall or i < 4) 0 else width;
         const y: u16 = @intCast(if (tall) i else i % 4);
         const selected = stage != .coarse and hz == trace.coarse_hz;

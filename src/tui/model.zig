@@ -99,7 +99,7 @@ pub fn displayHz(hz: f64) f64 {
 
 pub fn report(self: *const Model, w: *std.Io.Writer) !void {
     const e = &self.evidence;
-    try w.print("Truffe | {s} | {d} samples at 7.68 MS/s\n", .{ if (self.scenario) |s| s.title() else "Capture", e.sample_count });
+    try w.print("Truffe | {s} | {d} samples at {d:.2} MS/s\n", .{ if (self.scenario) |s| s.title() else "Capture", e.sample_count, e.sampleRateMsps() });
     try w.print("Search {d:.3} ms ({d:.2} MS/s) | PSS max {d:.6} | candidates {d}\n", .{ e.elapsed_ns / 1e6, e.rate(), e.max_score, e.count });
     if (e.count == 0) try w.writeAll("No signal\n");
     for (e.candidates(), 1..) |c, i| {

@@ -6,7 +6,7 @@ const iq = truffe.iq;
 const Capture = truffe.manifest.CaptureManifest;
 const testing = std.testing;
 
-const output_rate = truffe.Profile.fr1_15khz_case_a.sample_rate_hz;
+const default_profile = truffe.Profile.fr1_15khz_case_a;
 const max_factor = 16;
 const max_delay = 11 * max_factor;
 const chunk_bytes = 64 * 1024;
@@ -14,9 +14,9 @@ const tau = 2 * std.math.pi;
 
 const usage =
     \\Usage: convert_capture INPUT OUTPUT_DIR --format ci16_le|ci32_le|cf32_le --rate-hz HZ
-    \\       [--shift-hz HZ] [--start-sample N] [--max-samples N] [--sigmf-meta PATH]
+    \\       [--profile 15khz|30khz] [--shift-hz HZ] [--start-sample N] [--max-samples N] [--sigmf-meta PATH]
     \\
-    \\Use a new output directory and a rate of 1..16 times 7680000 Hz.
+    \\Use a new output directory and a rate of 1..16 times 7680000 Hz (default) or 15360000 Hz (30khz).
     \\Shift is SSB center minus recording center in Hz (default 0).
     \\Start and length count complex input samples (default the entire file).
     \\
@@ -52,6 +52,7 @@ const Format = enum {
 };
 
 const Options = struct {
+    profile: truffe.Profile = default_profile,
     format: Format,
     rate_hz: u32,
     shift_hz: f64 = 0,
@@ -63,6 +64,7 @@ const Options = struct {
         if (args.len < 2 or args.len % 2 != 0) return error.MissingArgument;
         for (args[0..2]) |path| if (std.mem.startsWith(u8, path, "-")) return error.ExpectedPath;
 
+        var profile = default_profile;
         var format: ?Format = null;
         var rate: u32 = 0;
         var shift: f64 = 0;
@@ -75,6 +77,8 @@ const Options = struct {
             const value = args[i + 1];
             if (std.mem.eql(u8, key, "--format")) {
                 format = std.meta.stringToEnum(Format, value) orelse return error.InvalidFormat;
+            } else if (std.mem.eql(u8, key, "--profile")) {
+                profile = truffe.Profile.parseCli(value) orelse return error.UnsupportedProfile;
             } else if (std.mem.eql(u8, key, "--rate-hz")) {
                 rate = try std.fmt.parseInt(u32, value, 10);
             } else if (std.mem.eql(u8, key, "--shift-hz")) {
@@ -88,10 +92,12 @@ const Options = struct {
             } else return error.UnknownOption;
         }
 
+        const output_rate = profile.sample_rate_hz;
         if (rate == 0 or rate % output_rate != 0 or rate / output_rate > max_factor) return error.InvalidRate;
         if (!std.math.isFinite(shift)) return error.InvalidShift;
         if (count == 0) return error.EmptySlice;
         return .{
+            .profile = profile,
             .format = format orelse return error.MissingFormat,
             .rate_hz = rate,
             .shift_hz = shift,
@@ -99,6 +105,10 @@ const Options = struct {
             .count = count,
             .meta = meta,
         };
+    }
+
+    fn factor(self: Options) usize {
+        return self.rate_hz / self.profile.sample_rate_hz;
     }
 
     fn sliceLength(self: Options, file_size: u64) !usize {
@@ -109,7 +119,7 @@ const Options = struct {
         const remaining = total - self.start;
         const count = self.count orelse remaining;
         if (count > remaining) return error.SliceOutsideCapture;
-        if (count > iq.max_samples * (self.rate_hz / output_rate)) return error.CaptureTooLarge;
+        if (count > iq.max_samples * self.factor()) return error.CaptureTooLarge;
         return @intCast(count);
     }
 };
@@ -169,7 +179,8 @@ const Decimator = struct {
         if (factor == 1) return .{ .factor = 1, .pending = 0 };
         var self: Decimator = .{ .factor = factor, .pending = delay };
 
-        const cutoff = 2.82e6 / @as(f64, @floatFromInt(output_rate * factor));
+        // The midpoint between the SSB edge and output Nyquist scales with SCS.
+        const cutoff = (2.82 / 7.68) / @as(f64, @floatFromInt(factor));
         const taps = self.taps[0 .. 2 * delay + 1];
         var sum: f64 = 0;
         for (taps, 0..) |*tap, i| {
@@ -223,7 +234,7 @@ fn stream(
     var bytes: [chunk_bytes]u8 = undefined;
     var buffer: [chunk_bytes / 4 + 3 * max_delay]Complex = undefined;
     const width = options.format.pairBytes();
-    var fir = Decimator.init(options.rate_hz / output_rate);
+    var fir = Decimator.init(options.factor());
     var offset: usize = 0;
     var written: usize = 0;
     while (offset < length) {
@@ -279,7 +290,7 @@ fn convert(
     errdefer out.deleteFile(io, "samples.cf32") catch {};
     defer file.close(io);
     const written = try stream(io, input, file, options, length, source, destination, failed_path);
-    const capture = Capture.init(written);
+    const capture = Capture.initForProfile(options.profile, written);
     if (failed_path) |p| p.* = destination;
     errdefer out.deleteFile(io, "capture.json") catch {};
     try out.writeFile(io, .{ .sub_path = "capture.json", .data = try std.json.Stringify.valueAlloc(arena, capture, .{}) });
@@ -354,14 +365,14 @@ test "SigMF checks rate and format while the physical file bounds the unfiltered
     });
     const data = [_]u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128, 63, 0, 0, 128, 191 };
     try tmp.dir.writeFile(io, .{ .sub_path = "input", .data = &data });
-    var options: Options = .{ .format = .ci32_le, .rate_hz = output_rate, .start = 1, .count = 1, .meta = "meta" };
+    var options: Options = .{ .format = .ci32_le, .rate_hz = default_profile.sample_rate_hz, .start = 1, .count = 1, .meta = "meta" };
     var failed: []const u8 = "";
     try testing.expectError(error.FormatMismatch, convert(tmp.dir, io, arena.allocator(), "input", "out", options, &failed));
     try testing.expectEqualStrings("meta", failed);
     options.format = .cf32_le;
     options.rate_hz *= 2;
     try testing.expectError(error.RateMismatch, convert(tmp.dir, io, arena.allocator(), "input", "out", options, &failed));
-    options.rate_hz = output_rate;
+    options.rate_hz = default_profile.sample_rate_hz;
 
     for ([_][]const u8{
         \\{"global":{"core:datatype":"cf32_le","core:sample_rate":7680000.0,"core:num_channels":2}}
@@ -456,6 +467,14 @@ test "streaming convolution equals a single zero-padded buffer across 64 KiB rea
 }
 
 test "a shifted 23.04 MS/s ci16 recording recovers PCI, useful start and residual CFO" {
+    try checkShiftedCapture(default_profile, 3, -7.05e6, 3750);
+}
+
+test "122.88 MS/s ci16 downsampled by eight recovers Case C PCI, useful start and CFO" {
+    try checkShiftedCapture(truffe.Profile.fr1_30khz_case_c, 8, -39.44e6, 7500);
+}
+
+fn checkShiftedCapture(profile: truffe.Profile, factor: usize, shift: f64, cfo: f64) !void {
     const sdr = @import("sdr");
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -464,16 +483,15 @@ test "a shifted 23.04 MS/s ci16 recording recovers PCI, useful start and residua
     const io = testing.io;
     const alloc = arena.allocator();
     const start = 5300;
-    const source = try alloc.alloc(Complex, 3 * 8192);
+    const rate: u32 = @intCast(profile.sample_rate_hz * factor);
+    const source = try alloc.alloc(Complex, factor * 8192);
     @memset(source, .{});
-    try sdr.sampleBlock(source, start, 1.0 / 3.0);
+    try sdr.sampleBlock(source, start, 1.0 / @as(f64, @floatFromInt(factor)));
 
-    const shift = -7.05e6;
-    const cfo = 3750.0;
     const raw = try alloc.alloc(u8, 4 * (source.len + 7));
     @memset(raw[0..28], 0);
     for (source, 0..) |x, n| {
-        const y = x.mul(Complex.expI(tau * (shift + cfo) / 23.04e6 * @as(f64, @floatFromInt(n))));
+        const y = x.mul(Complex.expI(tau * (shift + cfo) / @as(f64, @floatFromInt(rate)) * @as(f64, @floatFromInt(n))));
         const pair = raw[(7 + n) * 4 ..][0..4];
         std.mem.writeInt(i16, pair[0..2], @intFromFloat(@round(y.re * 32768)), .little);
         std.mem.writeInt(i16, pair[2..4], @intFromFloat(@round(y.im * 32768)), .little);
@@ -481,10 +499,13 @@ test "a shifted 23.04 MS/s ci16 recording recovers PCI, useful start and residua
     try tmp.dir.writeFile(io, .{ .sub_path = "radio", .data = raw });
     const capture = try convert(tmp.dir, io, alloc, "radio", "converted", .{
         .format = .ci16_le,
-        .rate_hz = 23_040_000,
+        .profile = profile,
+        .rate_hz = rate,
         .shift_hz = shift,
         .start = 7,
     }, null);
+    try testing.expectEqualStrings(profile.name, capture.profile);
+    try testing.expectEqual(profile.sample_rate_hz, capture.sample_rate_hz);
     try testing.expectEqual(8192, capture.sample_count);
     const file = try tmp.dir.openFile(io, "converted/samples.cf32", .{});
     defer file.close(io);
@@ -493,7 +514,7 @@ test "a shifted 23.04 MS/s ci16 recording recovers PCI, useful start and residua
 
     const rx = try sdr.Receiver.create();
     defer testing.allocator.destroy(rx);
-    const hits = rx.detect(samples);
+    const hits = truffe.pss_detector.searchWithProfile(profile, samples, &rx.correlator, &rx.workspace, &rx.out).candidates;
     try testing.expectEqual(1, hits.len);
     try testing.expectEqual(.candidate_pci, hits[0].status);
     try testing.expectEqual(127, hits[0].pci);

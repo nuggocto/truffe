@@ -88,6 +88,7 @@ test "all independent captures, generated waveforms including prefixes, and blin
         pci: ?u16 = null,
         beta: []const u8 = "1",
         cfo_hz: f64 = 0,
+        case_c: bool = false,
     };
     for ([_]Case{
         .{ .name = "nid2_0_idx36", .start = 36, .count = 548, .re = 0, .im = -0.75, .nid2 = 0 },
@@ -100,12 +101,18 @@ test "all independent captures, generated waveforms including prefixes, and blin
         .{ .name = "pci1007_ssb_idx1132", .kind = "ssb", .start = 1132, .count = 4096, .re = -0.375, .im = 0.625, .nid2 = 2, .pci = 1007 },
         .{ .name = "pci127_ssb_cfo_pos3750_idx4096", .kind = "ssb", .start = 4096, .count = 8192, .re = 0.5, .im = 0.25, .nid2 = 1, .pci = 127, .cfo_hz = 3750 },
         .{ .name = "pci502_ssb_cfo_neg7500_idx400", .kind = "ssb", .start = 400, .count = 3072, .re = 0.6, .im = -0.3, .nid2 = 1, .pci = 502, .beta = "sqrt2", .cfo_hz = -7500 },
+        .{ .name = "pci127_30khz_ssb_idx4096", .kind = "ssb", .start = 4096, .count = 8192, .re = 0.5, .im = 0.25, .nid2 = 1, .pci = 127, .case_c = true },
+        .{ .name = "pci793_30khz_ssb_cfo_pos7500_idx4096", .kind = "ssb", .start = 4096, .count = 8192, .re = 0.5, .im = 0.25, .nid2 = 1, .pci = 793, .case_c = true, .cfo_hz = 7500 },
+        .{ .name = "pci502_30khz_ssb_cfo_neg15000_idx400", .kind = "ssb", .start = 400, .count = 4096, .re = 0.6, .im = -0.3, .nid2 = 1, .pci = 502, .beta = "sqrt2", .case_c = true, .cfo_hz = -15000 },
     }) |case| {
         var cli: Cli = .{ .tmp = testing.tmpDir(.{}) };
         defer cli.deinit();
         errdefer std.debug.print("Fixture {s}\n", .{case.name});
         const capture = try cli.fixture(case.name, "capture.json");
         const inspection = try cli.report(manifest.Inspection, &.{ "inspect", capture });
+        const profile = if (case.case_c) nr.Profile.fr1_30khz_case_c else nr.Profile.fr1_15khz_case_a;
+        try testing.expectEqualStrings(profile.name, inspection.profile);
+        try testing.expectEqual(profile.sample_rate_hz, inspection.sample_rate_hz);
         try testing.expectEqual(case.count, inspection.sample_count);
         try testing.expect(inspection.energy > 0);
 
@@ -116,7 +123,7 @@ test "all independent captures, generated waveforms including prefixes, and blin
         try testing.expectEqual(case.nid2, peak.n_id_2);
         try testing.expectEqual(case.start, peak.sample_index);
         try testing.expect(@abs(peak.cfo_hz - case.cfo_hz) < 2);
-        try testing.expect(@abs(peak.coarse_cfo_hz - case.cfo_hz) <= 1250);
+        try testing.expect(@abs(peak.coarse_cfo_hz - case.cfo_hz) <= @as(f64, if (case.case_c) 2500 else 1250));
         if (case.cfo_hz == peak.coarse_cfo_hz) {
             try testing.expectApproxEqAbs(1, peak.score, 1e-12);
         } else try testing.expect(peak.score > 0.97);
@@ -142,14 +149,16 @@ test "all independent captures, generated waveforms including prefixes, and blin
         try cli.compare(try cli.fixture(case.name, "truth.json"), report, matched);
 
         const args = [_][]const u8{
-            "generate",  "out",                                "--kind",     case.kind,
-            "--samples", try cli.print("{d}", .{case.count}),  "--start",    try cli.print("{d}", .{case.start}),
-            "--n-id-2",  try cli.print("{d}", .{case.nid2}),   "--gain-re",  try cli.print("{d}", .{case.re}),
-            "--gain-im", try cli.print("{d}", .{case.im}),     "--beta-pss", case.beta,
-            "--cfo-hz",  try cli.print("{d}", .{case.cfo_hz}), "--n-id-1",   try cli.print("{d}", .{(case.pci orelse 0) / 3}),
+            "generate",   "out",                                            "--kind",    case.kind,
+            "--profile",  if (case.case_c) "30khz" else "15khz",            "--samples", try cli.print("{d}", .{case.count}),
+            "--start",    try cli.print("{d}", .{case.start}),              "--n-id-2",  try cli.print("{d}", .{case.nid2}),
+            "--gain-re",  try cli.print("{d}", .{case.re}),                 "--gain-im", try cli.print("{d}", .{case.im}),
+            "--beta-pss", case.beta,                                        "--cfo-hz",  try cli.print("{d}", .{case.cfo_hz}),
+            "--n-id-1",   try cli.print("{d}", .{(case.pci orelse 0) / 3}),
         };
         const generated = try cli.report(manifest.CaptureManifest, args[0..if (case.pci == null) args.len - 2 else args.len]);
         try generated.validate();
+        try testing.expectEqualStrings(profile.name, generated.profile);
         try testing.expectEqual(case.count, generated.sample_count);
         try testing.expectEqualStrings("samples.cf32", generated.iq_file);
         try cli.compare("out/truth.json", report, matched);
@@ -209,6 +218,8 @@ test "reject unsupported capture headers, truth fields and unsafe I/Q paths" {
     inline for (.{
         .{ "schema_version", 1, "UnsupportedSchema" },
         .{ "profile", "other", "UnsupportedProfile" },
+        .{ "profile", "30khz", "UnsupportedProfile" },
+        .{ "profile", nr.Profile.fr1_30khz_case_c.name, "UnsupportedSampleRate" },
         .{ "sample_format", "ci32_le", "UnsupportedSampleFormat" },
         .{ "sample_rate_hz", 15360000, "UnsupportedSampleRate" },
         .{ "sample_count", 1, "SampleCountMismatch" },
@@ -335,7 +346,7 @@ test "compare rejects inconsistent or incomplete SSS evidence and truth" {
     const report: manifest.DetectionReport = .{ .schema_version = 3, .sample_count = 8192, .candidates = (&peak)[0..1] };
     inline for (.{
         .{ "coarse_cfo_hz", 1250 },
-        .{ "cfo_hz", 15001 },
+        .{ "cfo_hz", 30001 },
         .{ "score", 0.149 },
         .{ "pci", null },
         .{ "pci", 128 },
@@ -459,6 +470,7 @@ test "help flags, invalid options and leading dashes never create output directo
         &.{"unknown"},
         &.{"detect"},
         &.{ "generate", "-x" },
+        &.{ "generate", "bad", "--profile", "60khz" },
         &.{ "inspect", "invalid", "--format", "xml" },
         &.{ "generate", "bad", "--n-id-1", "42" },
         &.{ "generate", "bad", "--beta-pss", "2" },

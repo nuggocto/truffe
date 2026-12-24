@@ -7,9 +7,26 @@ const schema = nr.manifest.schema_version;
 pub const Profile = enum {
     @"5ms",
     @"20ms",
+    @"30khz",
 
     pub fn firstSeed(self: Profile) u64 {
-        return if (self == .@"5ms") 2100 else 21_100;
+        return switch (self) {
+            .@"5ms" => 2100,
+            .@"20ms" => 21_100,
+            .@"30khz" => 61_100,
+        };
+    }
+
+    pub fn waveform(self: Profile) nr.Profile {
+        return if (self == .@"30khz") nr.Profile.fr1_30khz_case_c else nr.Profile.fr1_15khz_case_a;
+    }
+
+    pub fn offsets(self: Profile) [cfos.len]f64 {
+        var hz = cfos;
+        if (self == .@"30khz") {
+            for (&hz) |*f| f.* *= 2;
+        }
+        return hz;
     }
 };
 pub const cfos = [_]f64{ -7500, -3750, -1250, 0, 1250, 3750, 7500 };
@@ -33,14 +50,14 @@ pub const Study = struct {
         return .{
             .profile = profile,
             .correlator = correlator,
-            .samples = try arena.alloc(nr.Complex, if (profile == .@"5ms") 38_400 else 153_600),
+            .samples = try arena.alloc(nr.Complex, if (profile == .@"5ms") 38_400 else profile.waveform().sample_rate_hz / 50),
             .workspace = try arena.create(detector.Workspace),
         };
     }
 
     fn run(self: *Study, waveform: gen.Waveform) !detector.SearchResult {
         try gen.generate(waveform, self.samples);
-        const result = detector.search(self.samples, self.correlator, self.workspace, &self.candidates);
+        const result = detector.searchWithProfile(self.profile.waveform(), self.samples, self.correlator, self.workspace, &self.candidates);
         self.fallback_windows += result.fallback_windows;
         return result;
     }
@@ -57,6 +74,7 @@ pub const Study = struct {
         const rng = prng.random();
         const pci = rng.uintLessThan(u16, nr.pci_count);
         const burst: gen.Burst = .{
+            .profile = self.profile.waveform(),
             .pss_useful_start = @intCast(rng.intRangeAtMost(u64, 36, @as(u64, self.samples.len - 2156 - 44))),
             .gain = nr.Complex.expI(rng.float(f64) * 2 * std.math.pi).scale(0.5),
             .n_id_1 = pci / 3,
@@ -110,7 +128,7 @@ pub const Noise = struct {
 pub fn heldOutNoise(study: *Study) !Noise {
     return switch (study.profile) {
         .@"5ms" => noise(study, 2000, 30),
-        .@"20ms" => noise(study, 21_000, 100),
+        .@"20ms", .@"30khz" => noise(study, study.profile.firstSeed() - 100, 100),
     };
 }
 
@@ -170,7 +188,7 @@ pub const SweepRow = struct {
 pub fn sweep(study: *Study, index: usize) !SweepRow {
     var seed = study.profile.firstSeed() + index * trials_per_snr;
     var row: SweepRow = .{ .snr = snrs[index] };
-    for (cfos, &row.hits) |hz, *hit| {
+    for (study.profile.offsets(), &row.hits) |hz, *hit| {
         for (0..repeats) |_| {
             const trial = try study.trial(seed, row.snr, hz, &.{});
             seed += 1;
@@ -186,7 +204,7 @@ pub fn sweep(study: *Study, index: usize) !SweepRow {
             row.split.add(report.cfo_error_hz.?);
             for (trial.detection.candidates) |c| {
                 if (c.sample_index != @as(isize, @intCast(trial.truth.expected.?.sample_index)) + dt) continue;
-                if (detector.estimateCpCfo(study.samples, c.sample_index, c.coarse_cfo_hz)) |estimate|
+                if (detector.estimateCpCfoWithProfile(study.profile.waveform(), study.samples, c.sample_index, c.coarse_cfo_hz)) |estimate|
                     row.cp.add(estimate - hz);
             }
         }
@@ -251,7 +269,7 @@ pub fn multipath(study: *Study, channel: Channel, snr: ?f64) !MultipathRow {
     var secondary: [cfos.len]f64 = undefined;
     var margins: [cfos.len]f64 = undefined;
     var s: usize = 0;
-    for (cfos, &primary, &known, 0..) |hz, *pss, *sss, idx| {
+    for (study.profile.offsets(), &primary, &known, 0..) |hz, *pss, *sss, idx| {
         const seed: u64 = 3000 + @as(u64, idx);
         const trial = try study.trial(seed, snr, hz, channel.taps);
         exact += (try nr.compare.evaluate(trial.truth, trial.detection)).matches;
@@ -262,8 +280,8 @@ pub fn multipath(study: *Study, channel: Channel, snr: ?f64) !MultipathRow {
         if (trial.max_score < detector.min_score) below_gate += 1;
         // Isolate SSS loss even when the blind search never clears the PSS threshold.
         const expected = trial.truth.expected.?;
-        const start = expected.sample_index + nr.Profile.fr1_15khz_case_a.sssUsefulOffsetSamples();
-        const scores = detector.scoreSss(study.samples[start..][0..512], expected.n_id_2, hz) orelse return error.MissingSss;
+        const start = expected.sample_index + study.profile.waveform().sssUsefulOffsetSamples();
+        const scores = detector.scoreSssSpectrumWithProfile(study.profile.waveform(), study.samples[start..][0..512], expected.n_id_2, hz, null) orelse return error.MissingSss;
         sss.* = scores.best.score;
         if (scores.accepted() and scores.best.id == expected.n_id_1) known_hits += 1;
         for (trial.detection.candidates) |c| {

@@ -106,7 +106,7 @@ fn run(init: std.process.Init, o: Options, stdout: *std.Io.Writer) !void {
     const rx = try Receiver.create(arena);
     var m: Model = .{
         .scenario = o.scenario,
-        .evidence = if (o.scenario) |s| try rx.scenario(io, s) else rx.search(io, try nr.capture_io.loadSamples(arena, io, o.capture.?)),
+        .evidence = if (o.scenario) |s| try rx.scenario(io, s) else rx.searchCapture(io, try nr.capture_io.loadCapture(arena, io, o.capture.?)),
         .motion = o.motion,
         .scheme = switch (o.theme) {
             .auto => Palette.schemeFromEnv(init.environ_map.get("COLORFGBG")),

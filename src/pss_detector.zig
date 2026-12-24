@@ -3,8 +3,8 @@ const nr = @import("root.zig");
 const Complex = nr.Complex;
 const PssTemplates = nr.nr_sync.PssTemplates;
 const Symbol = nr.nr_sync.Symbol;
-const profile = nr.Profile.fr1_15khz_case_a;
-const size = profile.fft_size;
+const default_profile = nr.Profile.fr1_15khz_case_a;
+const size = default_profile.fft_size;
 pub const coarse_cfo_grid = nr.nr_sync.coarse_cfo_grid;
 
 pub const max_candidates = 8;
@@ -31,11 +31,12 @@ pub const Candidate = struct {
     competing_nid1_score: ?f64,
     status: enum { candidate_pci, pss_only, incomplete_window, ambiguous_pss, ambiguous_sss },
 
-    fn fromPeak(peak: Peak, window: *const Symbol, templates: *const PssTemplates) Candidate {
+    fn fromPeak(profile: nr.Profile, peak: Peak, window: *const Symbol, templates: *const PssTemplates) Candidate {
+        const trace = traceCfoWithProfile(profile, window, templates, peak);
         return .{
             .sample_index = peak.sample_index,
-            .coarse_cfo_hz = coarse_cfo_grid[peak.cfo_idx],
-            .cfo_hz = estimateCfo(window, templates, peak),
+            .coarse_cfo_hz = trace.coarse_hz,
+            .cfo_hz = trace.final_hz,
             .n_id_2 = peak.n_id_2,
             .score = peak.score,
             .competing_nid2 = peak.competing_nid2,
@@ -50,14 +51,14 @@ pub const Candidate = struct {
     }
 };
 
-fn phaseOffset(product: Complex, spacing: usize) ?f64 {
+fn phaseOffset(profile: nr.Profile, product: Complex, spacing: usize) ?f64 {
     if ((product.re == 0 and product.im == 0) or
         !std.math.isFinite(product.re) or !std.math.isFinite(product.im)) return null;
-    return std.math.atan2(product.im, product.re) * profile.sample_rate_hz /
+    return std.math.atan2(product.im, product.re) * @as(f64, @floatFromInt(profile.sample_rate_hz)) /
         (2 * std.math.pi * @as(f64, @floatFromInt(spacing)));
 }
 
-fn splitOffset(window: *const Symbol, reference: *const Symbol) ?f64 {
+fn splitOffset(profile: nr.Profile, window: *const Symbol, reference: *const Symbol) ?f64 {
     const half = size / 2;
     var first: Complex = .{};
     var last: Complex = .{};
@@ -65,11 +66,11 @@ fn splitOffset(window: *const Symbol, reference: *const Symbol) ?f64 {
         first = first.add(window[k].mul(reference[k]));
         last = last.add(window[k + half].mul(reference[k + half]));
     }
-    return phaseOffset(last.mulConj(first), half);
+    return phaseOffset(profile, last.mulConj(first), half);
 }
 
-fn derotate(symbol: *Symbol, window: *const Symbol, hz: f64) void {
-    for (symbol, window, 0..) |*y, x, k| y.* = x.mul(nr.nr_sync.correction(hz, k));
+fn derotate(profile: nr.Profile, symbol: *Symbol, window: *const Symbol, hz: f64) void {
+    for (symbol, window, 0..) |*y, x, k| y.* = x.mul(nr.nr_sync.correctionForProfile(profile, hz, k));
 }
 
 pub fn estimateCfo(window: *const Symbol, templates: *const PssTemplates, peak: Peak) f64 {
@@ -84,30 +85,38 @@ pub const CfoTrace = struct {
 };
 
 pub fn traceCfo(window: *const Symbol, templates: *const PssTemplates, peak: Peak) CfoTrace {
-    const coarse = coarse_cfo_grid[peak.cfo_idx];
+    return traceCfoWithProfile(default_profile, window, templates, peak);
+}
+
+pub fn traceCfoWithProfile(profile: nr.Profile, window: *const Symbol, templates: *const PssTemplates, peak: Peak) CfoTrace {
+    const coarse = profile.coarseCfoGrid()[peak.cfo_idx];
     var trace: CfoTrace = .{ .coarse_hz = coarse, .final_hz = coarse };
     const rotated = &templates.rotated_conjugates[peak.cfo_idx][peak.n_id_2];
-    const first = coarse + (splitOffset(window, rotated) orelse return trace);
+    const first = coarse + (splitOffset(profile, window, rotated) orelse return trace);
     trace.first_pass_hz = first;
 
     // Uneven PSS power shifts the effective center of each half. A second pass reduces this bias.
     var corrected: Symbol = undefined;
-    derotate(&corrected, window, first);
-    const refined = first + (splitOffset(&corrected, &templates.conjugates[peak.n_id_2]) orelse return trace);
+    derotate(profile, &corrected, window, first);
+    const refined = first + (splitOffset(profile, &corrected, &templates.conjugates[peak.n_id_2]) orelse return trace);
     trace.second_pass_hz = refined;
-    if (@abs(refined - coarse) <= profile.subcarrier_spacing_hz) trace.final_hz = refined;
+    if (@abs(refined - coarse) <= @as(f64, @floatFromInt(profile.subcarrier_spacing_hz))) trace.final_hz = refined;
     return trace;
 }
 
 /// Estimate from the prefix and its repeated tail, unwrapping around the coarse hypothesis.
 pub fn estimateCpCfo(samples: []const Complex, sample_index: usize, coarse: f64) ?f64 {
+    return estimateCpCfoWithProfile(default_profile, samples, sample_index, coarse);
+}
+
+pub fn estimateCpCfoWithProfile(profile: nr.Profile, samples: []const Complex, sample_index: usize, coarse: f64) ?f64 {
     const cp = profile.cpLenForSlotSymbol(profile.ssb_first_symbol_in_slot);
     if (sample_index < cp or sample_index >= windowCount(samples.len)) return null;
     const start = sample_index - cp;
     var product: Complex = .{};
     for (0..cp) |k| product = product.add(samples[start + k].mulConj(samples[start + size + k]));
-    const residual = product.mul(nr.nr_sync.correction(-coarse, size));
-    return coarse - (phaseOffset(residual, size) orelse return null);
+    const residual = product.mul(nr.nr_sync.correctionForProfile(profile, -coarse, size));
+    return coarse - (phaseOffset(profile, residual, size) orelse return null);
 }
 
 pub const SssHypothesis = struct { id: u16, score: f64 };
@@ -127,9 +136,13 @@ pub fn scoreSss(window: *const Symbol, n_id_2: u8, cfo_hz: f64) ?SssScores {
 
 /// The spectrum is valid only when the window passes the energy and finiteness checks.
 pub fn scoreSssSpectrum(window: *const Symbol, n_id_2: u8, cfo_hz: f64, out_scores: ?*[nr.n_id_1_count]f64) ?SssScores {
+    return scoreSssSpectrumWithProfile(default_profile, window, n_id_2, cfo_hz, out_scores);
+}
+
+pub fn scoreSssSpectrumWithProfile(profile: nr.Profile, window: *const Symbol, n_id_2: u8, cfo_hz: f64, out_scores: ?*[nr.n_id_1_count]f64) ?SssScores {
     if (n_id_2 >= nr.n_id_2_count) return null;
     var symbol: Symbol = undefined;
-    derotate(&symbol, window, cfo_hz);
+    derotate(profile, &symbol, window, cfo_hz);
     nr.fft.Plan(size).transformInPlace(&symbol, .forward);
 
     var band: [nr.sss_len]Complex = undefined;
@@ -173,7 +186,7 @@ pub fn scoreSssSpectrum(window: *const Symbol, n_id_2: u8, cfo_hz: f64, out_scor
     return .{ .best = best, .second = second };
 }
 
-fn identify(candidate: *Candidate, samples: []const Complex) void {
+fn identify(profile: nr.Profile, candidate: *Candidate, samples: []const Complex) void {
     if (candidate.status == .ambiguous_pss) return;
     const burst = samples[candidate.sample_index..];
     if (burst.len < profile.sssLookaheadSamples()) {
@@ -182,7 +195,7 @@ fn identify(candidate: *Candidate, samples: []const Complex) void {
     }
 
     const window = burst[profile.sssUsefulOffsetSamples()..][0..size];
-    const scores = scoreSss(window, candidate.n_id_2, candidate.cfo_hz) orelse return;
+    const scores = scoreSssSpectrumWithProfile(profile, window, candidate.n_id_2, candidate.cfo_hz, null) orelse return;
     const best = scores.best;
     const second = scores.second;
     if (best.score < min_sss_score) return;
@@ -321,6 +334,16 @@ pub fn searchDirect(
     scratch: []Peak,
     out: *[max_candidates]Candidate,
 ) !SearchResult {
+    return searchDirectWithProfile(default_profile, samples, templates, scratch, out);
+}
+
+pub fn searchDirectWithProfile(
+    profile: nr.Profile,
+    samples: []const Complex,
+    templates: *const PssTemplates,
+    scratch: []Peak,
+    out: *[max_candidates]Candidate,
+) !SearchResult {
     const windows = windowCount(samples.len);
     if (scratch.len < windows) return error.InsufficientScratch;
 
@@ -334,7 +357,7 @@ pub fn searchDirect(
         count += 1;
     }
     const selected = selectPeaks(Peak, scratch[0..count]);
-    return .{ .candidates = buildCandidates(samples, templates, selected, out), .max_score = max_score };
+    return .{ .candidates = buildCandidates(profile, samples, templates, selected, out), .max_score = max_score };
 }
 
 pub const fft_block_size = 2048;
@@ -553,6 +576,17 @@ pub fn FftCorrelatorWithLanes(comptime lanes: usize) type {
             out: *[max_candidates]Candidate,
             observer: anytype,
         ) SearchResult {
+            return self.searchProfileWithObserver(default_profile, samples, ws, out, observer);
+        }
+
+        pub fn searchProfileWithObserver(
+            self: *const Self,
+            profile: nr.Profile,
+            samples: []const Complex,
+            ws: *Workspace,
+            out: *[max_candidates]Candidate,
+            observer: anytype,
+        ) SearchResult {
             const observe = comptime std.meta.hasMethod(@TypeOf(observer), "lap");
             const trace_scores = comptime std.meta.hasMethod(@TypeOf(observer), "score");
             const windows = windowCount(samples.len);
@@ -608,23 +642,27 @@ pub fn FftCorrelatorWithLanes(comptime lanes: usize) type {
             var exact: [max_candidates]Peak = undefined;
             const selected = selectPeaksExact(ws.peaks[0..count], samples, self.templates, &exact);
             if (observe) observer.lap(.select);
-            result.candidates = buildCandidates(samples, self.templates, selected, out);
+            result.candidates = buildCandidates(profile, samples, self.templates, selected, out);
             return result;
         }
     };
 }
 
-fn buildCandidates(samples: []const Complex, templates: *const PssTemplates, selected: []const Peak, out: *[max_candidates]Candidate) []const Candidate {
+fn buildCandidates(profile: nr.Profile, samples: []const Complex, templates: *const PssTemplates, selected: []const Peak, out: *[max_candidates]Candidate) []const Candidate {
     for (selected, out[0..selected.len]) |peak, *candidate| {
-        candidate.* = Candidate.fromPeak(peak, samples[peak.sample_index..][0..size], templates);
-        identify(candidate, samples);
+        candidate.* = Candidate.fromPeak(profile, peak, samples[peak.sample_index..][0..size], templates);
+        identify(profile, candidate, samples);
     }
     return out[0..selected.len];
 }
 
 /// Returns up to eight candidates borrowing out. Workspace contents are overwritten.
 pub fn search(samples: []const Complex, correlator: *const FftCorrelator, workspace: *Workspace, out: *[max_candidates]Candidate) SearchResult {
-    return correlator.searchWithObserver(samples, workspace, out, {});
+    return searchWithProfile(default_profile, samples, correlator, workspace, out);
+}
+
+pub fn searchWithProfile(profile: nr.Profile, samples: []const Complex, correlator: *const FftCorrelator, workspace: *Workspace, out: *[max_candidates]Candidate) SearchResult {
+    return correlator.searchProfileWithObserver(profile, samples, workspace, out, {});
 }
 
 pub fn detect(samples: []const Complex, correlator: *const FftCorrelator, workspace: *Workspace, out: *[max_candidates]Candidate) []const Candidate {
@@ -901,6 +939,26 @@ const TestReceiver = struct {
     }
 };
 
+test "one correlator resolves the same samples in each profile's frequency units" {
+    const rx = try TestReceiver.create();
+    defer std.testing.allocator.destroy(rx);
+    var samples: [2192]Complex = undefined;
+    var out: [max_candidates]Candidate = undefined;
+    var burst = test_burst;
+    burst.impairments.cfo_hz = -6250;
+    try nr.generator.generate(.{ .ssb = burst }, &samples);
+
+    for (nr.Profile.supported, [_]f64{ -6250, -12500 }) |profile, expected| {
+        const result = searchWithProfile(profile, &samples, &rx.correlator, &rx.ws, &out);
+        try std.testing.expectEqual(1, result.candidates.len);
+        const c = result.candidates[0];
+        try std.testing.expectEqual(127, c.pci);
+        try std.testing.expectApproxEqAbs(expected, c.cfo_hz, 2);
+        const cp = estimateCpCfoWithProfile(profile, &samples, c.sample_index, c.coarse_cfo_hz).?;
+        try std.testing.expectApproxEqAbs(expected, cp, 1e-8);
+    }
+}
+
 test "every valid overlap-save lag, CFO and identity matches direct complex correlation and score" {
     const receiver = try TestReceiver.create();
     defer std.testing.allocator.destroy(receiver);
@@ -1125,7 +1183,7 @@ test "diagnostics preserve search scores through direct fallback and both refine
     try std.testing.expectEqual(estimateCfo(window, &rx.templates, peak), cfo.final_hz);
     try std.testing.expect(cfo.first_pass_hz != null);
     try std.testing.expectEqual(cfo.final_hz, cfo.second_pass_hz.?);
-    const sss = samples[36 + profile.sssUsefulOffsetSamples() ..][0..size];
+    const sss = samples[36 + default_profile.sssUsefulOffsetSamples() ..][0..size];
     var spectrum: [nr.n_id_1_count]f64 = undefined;
     const scores = scoreSssSpectrum(sss, peak.n_id_2, cfo.final_hz, &spectrum).?;
     try std.testing.expectEqual(scoreSss(sss, peak.n_id_2, cfo.final_hz).?, scores);

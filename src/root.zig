@@ -37,6 +37,7 @@ pub const Profile = struct {
     fft_size: usize,
     cp_len_long_samples: usize,
     cp_len_short_samples: usize,
+    long_cp_period: u8,
     ssb_first_symbol_in_slot: u8,
     sync_first_ssb_subcarrier: usize,
 
@@ -48,13 +49,46 @@ pub const Profile = struct {
         .fft_size = 512,
         .cp_len_long_samples = 40,
         .cp_len_short_samples = 36,
+        .long_cp_period = 7,
         .ssb_first_symbol_in_slot = 2,
         .sync_first_ssb_subcarrier = 56,
     };
 
+    pub const fr1_30khz_case_c: Profile = .{
+        .name = "fr1-30khz-15p36msps-case-c",
+        .sample_rate_hz = 15_360_000,
+        .subcarrier_spacing_hz = 30_000,
+        .fft_size = 512,
+        .cp_len_long_samples = 44,
+        .cp_len_short_samples = 36,
+        .long_cp_period = 14,
+        .ssb_first_symbol_in_slot = 2,
+        .sync_first_ssb_subcarrier = 56,
+    };
+
+    pub const supported = [_]Profile{ fr1_15khz_case_a, fr1_30khz_case_c };
+
+    pub fn fromName(name: []const u8) ?Profile {
+        for (supported) |profile| {
+            if (std.mem.eql(u8, name, profile.name)) return profile;
+        }
+        return null;
+    }
+
+    pub fn parseCli(arg: []const u8) ?Profile {
+        if (std.mem.eql(u8, arg, "15khz")) return fr1_15khz_case_a;
+        if (std.mem.eql(u8, arg, "30khz")) return fr1_30khz_case_c;
+        return fromName(arg);
+    }
+
+    pub fn coarseCfoGrid(self: Profile) [7]f64 {
+        const step: f64 = @floatFromInt(self.subcarrier_spacing_hz / 6);
+        return .{ -3 * step, -2 * step, -step, 0, step, 2 * step, 3 * step };
+    }
+
     /// Cyclic prefix length for a 0-indexed OFDM symbol within a 14-symbol slot.
     pub fn cpLenForSlotSymbol(self: Profile, symbol_in_slot: u8) usize {
-        return if (symbol_in_slot % 7 == 0) self.cp_len_long_samples else self.cp_len_short_samples;
+        return if (symbol_in_slot % self.long_cp_period == 0) self.cp_len_long_samples else self.cp_len_short_samples;
     }
 
     /// Distance in complex samples from PSS useful-start (SSB symbol 0)
@@ -96,6 +130,18 @@ test "Case-A FR1 15 kHz profile geometry matches TS 38.211 normal CP" {
     try std.testing.expectEqual(@as(usize, 1608), profile.sssLookaheadSamples());
 }
 
+test "Case C has one long prefix per half-millisecond slot" {
+    const profile = Profile.fr1_30khz_case_c;
+    try std.testing.expectEqual(44, profile.cpLenForSlotSymbol(0));
+    try std.testing.expectEqual(36, profile.cpLenForSlotSymbol(7));
+    try std.testing.expectEqual(44, profile.cpLenForSlotSymbol(14));
+
+    var samples: usize = 0;
+    for (0..14) |symbol| samples += profile.fft_size + profile.cpLenForSlotSymbol(@intCast(symbol));
+    try std.testing.expectEqual(7680, samples);
+    try std.testing.expectEqual(profile.sample_rate_hz / 2000, samples);
+}
+
 test "computePci maps valid cell-ID pairs and rejects out-of-range inputs" {
     try std.testing.expectEqual(@as(u16, 0), try computePci(0, 0));
     try std.testing.expectEqual(@as(u16, 127), try computePci(42, 1));
@@ -129,11 +175,28 @@ test "release contract for the CLI, waveform, schema and detection gates" {
         .fft_size = 512,
         .cp_len_long_samples = 40,
         .cp_len_short_samples = 36,
+        .long_cp_period = 7,
         .ssb_first_symbol_in_slot = 2,
         .sync_first_ssb_subcarrier = 56,
     }, profile);
-    try equal(1096, profile.sssUsefulOffsetSamples());
-    try equal(1608, profile.sssLookaheadSamples());
+    const case_c = Profile.fr1_30khz_case_c;
+    try std.testing.expectEqualDeep(Profile{
+        .name = "fr1-30khz-15p36msps-case-c",
+        .sample_rate_hz = 15_360_000,
+        .subcarrier_spacing_hz = 30_000,
+        .fft_size = 512,
+        .cp_len_long_samples = 44,
+        .cp_len_short_samples = 36,
+        .long_cp_period = 14,
+        .ssb_first_symbol_in_slot = 2,
+        .sync_first_ssb_subcarrier = 56,
+    }, case_c);
+    try std.testing.expectEqualSlices(f64, &.{ -15000, -10000, -5000, 0, 5000, 10000, 15000 }, &case_c.coarseCfoGrid());
+    for (Profile.supported) |p| {
+        try equal(1096, p.sssUsefulOffsetSamples());
+        try equal(1608, p.sssLookaheadSamples());
+        try std.testing.expectEqualDeep(p, Profile.parseCli(p.name).?);
+    }
 
     try equal(16 * 1024 * 1024, max_iq_bytes);
     try equal(127, pss_len);

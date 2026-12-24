@@ -16,11 +16,11 @@ pub fn readJson(comptime T: type, arena: Allocator, io: Io, path: []const u8) !T
     return std.json.parseFromSliceLeaky(T, arena, bytes, .{ .ignore_unknown_fields = false });
 }
 
-const CaptureFile = struct { file: Io.File, count: usize };
+const CaptureFile = struct { file: Io.File, count: usize, profile: truffe.Profile };
 
 pub fn openCapture(arena: Allocator, io: Io, path: []const u8) !CaptureFile {
     const capture = try readJson(manifest.CaptureManifest, arena, io, path);
-    try capture.validate();
+    const profile = try capture.validatedProfile();
     const dir = try Io.Dir.cwd().openDir(io, Io.Dir.path.dirname(path) orelse ".", .{});
     defer dir.close(io);
 
@@ -34,15 +34,21 @@ pub fn openCapture(arena: Allocator, io: Io, path: []const u8) !CaptureFile {
 
     const count = try truffe.iq.sampleCount(try file.length(io));
     if (count != capture.sample_count) return error.SampleCountMismatch;
-    return .{ .file = file, .count = count };
+    return .{ .file = file, .count = count, .profile = profile };
 }
 
 pub fn loadSamples(arena: Allocator, io: Io, path: []const u8) ![]const truffe.Complex {
+    return (try loadCapture(arena, io, path)).samples;
+}
+
+pub const Capture = struct { profile: truffe.Profile, samples: []const truffe.Complex };
+
+pub fn loadCapture(arena: Allocator, io: Io, path: []const u8) !Capture {
     const capture = try openCapture(arena, io, path);
     defer capture.file.close(io);
     const samples = try arena.alloc(truffe.Complex, capture.count);
     try truffe.iq.readSamples(capture.file, io, 0, samples);
-    return samples;
+    return .{ .profile = capture.profile, .samples = samples };
 }
 
 pub fn loadTruth(arena: Allocator, io: Io, path: []const u8) !manifest.TruthManifest {
